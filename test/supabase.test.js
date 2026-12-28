@@ -9,7 +9,7 @@ process.env.MEDIA_TTL_MS = "1500";
 const { supabaseStore } = require("../store.js");
 
 const KEY = "sb_secret_fake_key";
-const tables = { users: [], friendships: [], media: [] };
+const tables = { users: [], friendships: [], media: [], rides: [], ride_members: [] };
 const objects = new Map();
 const log = [];
 
@@ -21,10 +21,11 @@ function split(s) { // split on top-level commas
 function cond(expr) { // "col.op.value" | "and(...)" | "or(...)"
   let m = /^(and|or)\((.*)\)$/.exec(expr);
   if (m) { const parts = split(m[2]).map(cond); return (r) => (m[1] === "and" ? parts.every((f) => f(r)) : parts.some((f) => f(r))); }
-  m = /^([a-z_]+)\.(eq|lt|gt)\.(.*)$/.exec(expr);
+  m = /^([a-z_]+)\.(eq|lt|gt|in)\.(.*)$/.exec(expr);
   return (r) => {
     const v = r[m[1]]; const x = m[3];
     if (m[2] === "eq") return String(v) === x;
+    if (m[2] === "in") return x.replace(/^\(|\)$/g, "").split(",").includes(String(v));
     return m[2] === "lt" ? new Date(v) < new Date(x) : new Date(v) > new Date(x);
   };
 }
@@ -45,12 +46,14 @@ const fake = http.createServer((req, res) => {
     if (req.headers.apikey !== KEY) { res.writeHead(401); return res.end("{}"); }
     if (req.headers.authorization) { res.writeHead(400); return res.end('{"error":"secret keys must not be sent as Bearer"}'); }
     const send = (status, obj, headers = {}) => { res.writeHead(status, { "Content-Type": "application/json", ...headers }); res.end(JSON.stringify(obj)); };
-    let m = /^\/rest\/v1\/(users|friendships|media)$/.exec(url.pathname);
+    let m = /^\/rest\/v1\/(users|friendships|media|rides|ride_members)$/.exec(url.pathname);
     if (m) {
       const rows = tables[m[1]]; const want = (req.headers.prefer || "").includes("return=representation");
       if (req.method === "POST") {
-        const row = { ...JSON.parse(body), created_at: new Date().toISOString() };
-        if (m[1] !== "media") row.id = crypto.randomUUID();
+        const parsed = JSON.parse(body);
+        if (Array.isArray(parsed)) { parsed.forEach((p) => rows.push({ ...p, created_at: new Date().toISOString() })); return send(201, null); }
+        const row = { ...parsed, created_at: new Date().toISOString() };
+        if (!["media", "rides"].includes(m[1])) row.id = crypto.randomUUID();
         if (m[1] === "users" && rows.some((r) => r.username === row.username)) return send(409, { code: "23505", message: "duplicate key" });
         if (m[1] === "friendships" && rows.some((r) => r.requester === row.requester && r.addressee === row.addressee)) return send(409, { code: "23505" });
         rows.push(row); return send(201, want ? [row] : null);
@@ -59,6 +62,7 @@ const fake = http.createServer((req, res) => {
       if (req.method === "GET") {
         let out = rows.filter(f);
         if (url.searchParams.get("order") === "created_at.asc") out.sort((a, b) => a.created_at.localeCompare(b.created_at));
+        if (url.searchParams.get("order") === "created_at.desc") out.sort((a, b) => b.created_at.localeCompare(a.created_at));
         if (url.searchParams.get("limit")) out = out.slice(0, Number(url.searchParams.get("limit")));
         return send(200, out);
       }
@@ -135,4 +139,21 @@ test("media: upload, list, ranged read, expiry sweep removes row and object", as
   assert.strictEqual(await st.sweepMedia(), 1);
   assert.ok(!objects.has("ROOM12/aaaaaaaaaaaaaaaa.png"), "object deleted from storage");
   assert.strictEqual(tables.media.length, 0);
+});
+
+test("ride history: save, list newest first for members only, fetch one", async () => {
+  const a = await st.createUser({ username: "rh_a", displayName: "A", salt: "s", hash: "h" });
+  const b = await st.createUser({ username: "rh_b", displayName: "B", salt: "s", hash: "h" });
+  const c = await st.createUser({ username: "rh_c", displayName: "C", salt: "s", hash: "h" });
+  const mk = (id, name, end) => ({ id, code: "ABC234", name, startedAt: end - 3600000, endedAt: end, summary: { name, riders: [{ name: "A", trail: [[1, 2], [1.1, 2.1]] }] }, userIds: [a.id, b.id] });
+  await st.saveRide(mk(crypto.randomUUID(), "Old ride", 1700000000000));
+  const newId = crypto.randomUUID();
+  await st.saveRide(mk(newId, "New ride", 1800000000000));
+  const la = await st.listRides(a.id);
+  assert.deepStrictEqual(la.map((r) => r.name), ["New ride", "Old ride"]);
+  assert.strictEqual((await st.listRides(b.id)).length, 2);
+  assert.deepStrictEqual(await st.listRides(c.id), []);
+  const one = await st.getRide(newId, a.id);
+  assert.strictEqual(one.endedAt, 1800000000000); assert.deepStrictEqual(one.summary.riders[0].trail, [[1, 2], [1.1, 2.1]]);
+  assert.strictEqual(await st.getRide(newId, c.id), null);
 });

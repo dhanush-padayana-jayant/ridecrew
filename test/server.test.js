@@ -322,3 +322,31 @@ test("finishing a ride broadcasts per-rider and group stats, freezes them, and l
   assert.strictEqual(rooms.get(code).summary.endedAt, s.endedAt, "a second finish does not rebuild it");
   for (const x of [a, b, late]) x.ws.close();
 });
+
+test("ride history: saved for logged-in riders who took part, with name, riders and route; private to them", async () => {
+  const { trackPos } = require("../server.js");
+  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret1" }), { "Content-Type": "application/json", "x-forwarded-for": "10.9.9.9" })).data.token;
+  const [ta, tb, tc] = [await su("hist_a"), await su("hist_b"), await su("hist_c")];
+  assert.deepStrictEqual((await jget("/api/rides", ta)).data.rides, []);
+  assert.strictEqual((await jget("/api/rides")).status, 401);
+  const code = (await jpost("/api/rooms", { name: "Nandi hills" })).data.code;
+  const joinAs = (name, cid, token) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsBase); const inbox = [];
+    ws.onmessage = (e) => inbox.push(JSON.parse(e.data)); ws.onerror = reject;
+    ws.onopen = () => { ws.send(JSON.stringify({ t: "join", room: code, name, cid, token })); setTimeout(() => resolve({ ws, inbox }), 150); };
+  });
+  const a = await joinAs("HistA", "cid-h-a", ta), b = await joinAs("HistB", "cid-h-b", tb), guest = await joinAs("Guest", "cid-h-g");
+  const room = rooms.get(code); const T = Date.now() - 300000;
+  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-h-a"), { lat: 13 + i * 0.001, lng: 77.5, ts: T + i * 10000, speed: 10, acc: 5 });
+  a.ws.send(JSON.stringify({ t: "finish" }));
+  await new Promise((r) => setTimeout(r, 300));
+  const la = (await jget("/api/rides", ta)).data.rides, lb = (await jget("/api/rides", tb)).data.rides;
+  assert.strictEqual(la.length, 1); assert.strictEqual(lb.length, 1);
+  assert.strictEqual(la[0].name, "Nandi hills"); assert.deepStrictEqual(la[0].riders, ["HistA"]); assert.ok(la[0].distM > 1000);
+  const full = (await jget("/api/rides/" + la[0].id, tb)).data.ride;
+  assert.strictEqual(full.summary.riders[0].name, "HistA"); assert.ok(full.summary.riders[0].trail.length > 2, "route is stored");
+  assert.strictEqual((await jget("/api/rides/" + la[0].id, tc)).status, 404, "someone who was not in the ride cannot open it");
+  assert.deepStrictEqual((await jget("/api/rides", tc)).data.rides, []);
+  assert.strictEqual((await jget("/api/rides/not-a-uuid", ta)).status, 404);
+  for (const x of [a, b, guest]) x.ws.close();
+});
