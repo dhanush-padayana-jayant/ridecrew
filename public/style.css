@@ -141,3 +141,7 @@ button.wide { width:100%; margin-bottom:10px; }
 .summary .hint { text-align:center; margin:8px 0 0; }
 
 .leave-btn { padding:0 14px; font-weight:700; font-size:14px; color:#fca5a5; border-color:#7f1d1d; background:#2a1215; }
+
+.hist li { cursor:pointer; }
+.hist .sub { white-space:normal; }
+.hist .meta { color:var(--accent); font-size:13px; font-weight:700; white-space:nowrap; }

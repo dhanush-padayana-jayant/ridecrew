@@ -47,6 +47,12 @@
   </div>
   <p id="homeMsg" class="msg" role="alert"></p>
 
+  <section id="historyCard" class="card hidden">
+    <h2>🗺️ My rides</h2>
+    <p class="hint" style="margin-top:0">Rides you finish while logged in are saved here with the riders and the route. Tap one to open its cards.</p>
+    <ul id="rideHistory" class="riders"></ul>
+  </section>
+
   <section id="friendsCard" class="card hidden">
     <h2>👥 Friends <span id="friendsBadge" class="badge hidden"></span></h2>
     <div class="song-row"><input id="friendName" maxlength="20" placeholder="Add a friend by username" autocapitalize="none"><button id="friendAdd">Add</button></div>
@@ -151,7 +157,7 @@
 <div id="lightbox" class="modal hidden"><div class="lightbox"><div id="lightboxBody"></div><div class="lightbar"><span id="lightMeta"></span><a id="lightDl" class="dl-btn" download>⬇ Download</a><button id="lightClose">Close</button></div></div></div>
 
 <div id="summary" class="summary hidden" role="dialog" aria-modal="true" aria-label="Ride summary">
-  <div class="summary-top"><strong>Ride complete 🏁</strong><button id="sumDone" class="primary">Done</button></div>
+  <div class="summary-top"><strong id="sumTitle">Ride complete 🏁</strong><button id="sumDone" class="primary">Done</button></div>
   <div id="sumChips" class="sum-chips"></div>
   <div class="sum-canvas"><canvas id="sumCanvas" width="1080" height="1920"></canvas></div>
   <div class="sum-actions">

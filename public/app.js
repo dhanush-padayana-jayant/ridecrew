@@ -462,14 +462,18 @@
     [...$("sumChips").children].forEach((b, n) => b.classList.toggle("active", n === i));
     drawCard($("sumCanvas"), S.summary, i === 0 ? null : S.summary.riders[i - 1]);
   }
-  function showSummary(sum) {
+  function showSummary(sum, fromHistory) {
     if (S.summary && S.summary.endedAt === sum.endedAt && !$("summary").classList.contains("hidden")) return;
-    S.summary = sum; S.sharing = false;
-    if (S.watchId != null) { navigator.geolocation.clearWatch(S.watchId); S.watchId = null; }
-    if (S.navigating) stopNav(true, true);
-    store.set("rc_nav", "");
+    S.summary = sum; S.histView = !!fromHistory;
+    $("sumTitle").textContent = fromHistory ? "Past ride 🗺️" : "Ride complete 🏁";
+    if (!fromHistory) {
+      S.sharing = false;
+      if (S.watchId != null) { navigator.geolocation.clearWatch(S.watchId); S.watchId = null; }
+      if (S.navigating) stopNav(true, true);
+      store.set("rc_nav", "");
+    }
     const chips = $("sumChips"); chips.textContent = "";
-    const mine = (S.members.get(S.you) || {}).name || S.name;
+    const mine = fromHistory ? (S.user && S.user.displayName) : (S.members.get(S.you) || {}).name || S.name;
     const mk = (label, i) => { const b = el("button", "", label); b.onclick = () => selectCard(i); chips.append(b); };
     mk("👥 Group", 0);
     sum.riders.forEach((r, i) => mk(r.name === mine ? `${r.name} (you)` : r.name, i + 1));
@@ -501,7 +505,10 @@
       else saveBlob(blob, fileName(sumPick));
     } catch { /* cancelled */ }
   };
-  $("sumDone").onclick = () => leaveRide();
+  $("sumDone").onclick = () => {
+    if (S.histView) { $("summary").classList.add("hidden"); S.summary = null; S.histView = false; return; }
+    leaveRide();
+  };
   $("finishBtn").onclick = () => {
     if (confirm("Finish the ride for everyone? This creates the ride cards for the whole group.")) send({ t: "finish" });
   };
@@ -709,8 +716,8 @@
     $("userChip").classList.toggle("hidden", !on); $("loginBtn").classList.toggle("hidden", on);
     $("friendsCard").classList.toggle("hidden", !on); $("nameField").classList.toggle("hidden", on);
     $("inviteBtn").classList.toggle("hidden", !on);
-    if (on) { $("userName").textContent = user.displayName; S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); }
-    else { $("mediaCard").classList.add("hidden"); if (S.userWs) { S.userWs.close(); S.userWs = null; } }
+    if (on) { $("userName").textContent = user.displayName; S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); loadHistory(); }
+    else { $("mediaCard").classList.add("hidden"); $("historyCard").classList.add("hidden"); if (S.userWs) { S.userWs.close(); S.userWs = null; } }
   }
   function logout(expired) {
     setUser(null, "");
@@ -806,6 +813,30 @@
     } catch (e) { $("friendMsg").textContent = e.message; }
   };
   $("friendName").addEventListener("keydown", (e) => { if (e.key === "Enter") $("friendAdd").click(); });
+
+  // ---------- ride history ----------
+  const rideDate = (ms) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  async function loadHistory() {
+    if (!S.token) return;
+    try {
+      const d = await apiFetch("/api/rides");
+      $("historyCard").classList.toggle("hidden", !d.rides.length);
+      const ul = $("rideHistory"); ul.textContent = ""; ul.classList.add("hist");
+      for (const r of d.rides) {
+        const li = el("li");
+        li.append(el("div", "avatar", "🏍️"));
+        const info = el("div", "rider-info");
+        info.append(el("div", "name", r.name), el("div", "sub", `${rideDate(r.startedAt || r.endedAt)} · ${r.riders.length ? r.riders.join(", ") : "no tracked riders"}`));
+        li.append(info, el("div", "meta", r.distM ? `${kmTxt(r.distM)}` : "no route"));
+        li.firstChild.style.background = "#334155";
+        li.onclick = async () => {
+          try { const x = await apiFetch("/api/rides/" + r.id); showSummary(x.ride.summary, true); }
+          catch (e) { homeMsg(e.message); }
+        };
+        ul.append(li);
+      }
+    } catch { /* ignore */ }
+  }
 
   async function loadMyMedia() {
     try {
