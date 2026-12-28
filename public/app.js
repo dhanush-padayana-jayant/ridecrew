@@ -1,0 +1,426 @@
+"use strict";
+/* RideCrew front end. Plain JavaScript, no build step. */
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const STALE_MS = 45000;
+  const ICE = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }] };
+
+  const store = {
+    get(k, d = "") { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  };
+  const cid = store.get("rc_cid") || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
+  store.set("rc_cid", cid);
+
+  const S = {
+    ws: null, you: null, room: null, name: "", members: new Map(), media: [], call: new Set(),
+    map: null, markers: new Map(), destMarker: null, pickMode: false, watchId: null, sharing: true,
+    lastSent: 0, lastPos: null, wake: null, reconnect: 0, leaving: false, followMe: true,
+    local: null, peers: new Map(), muted: false, inCall: false,
+  };
+
+  // ---------- small utils ----------
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const initial = (n) => (n || "?").trim().charAt(0).toUpperCase();
+  function haversine(a, b) {
+    const R = 6371000, rad = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+    const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(x));
+  }
+  const fmtDist = (m) => (m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10000 ? 1 : 0)} km`);
+  const ago = (ts) => { const s = Math.round((Date.now() - ts) / 1000); return s < 60 ? `${s}s ago` : `${Math.round(s / 60)} min ago`; };
+  const wsUrl = () => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+  const roomCodeFromUrl = () => (/^\/r\/([A-Za-z0-9]{4,8})$/.exec(location.pathname) || [])[1];
+
+  // ---------- home screen ----------
+  $("name").value = store.get("rc_name");
+  const urlCode = roomCodeFromUrl();
+  if (urlCode) $("code").value = urlCode.toUpperCase();
+
+  function homeMsg(t) { $("homeMsg").textContent = t || ""; }
+  function needName() {
+    const n = $("name").value.trim();
+    if (!n) { homeMsg("Enter your name first."); $("name").focus(); return null; }
+    store.set("rc_name", n); S.name = n; return n;
+  }
+
+  $("createBtn").onclick = async () => {
+    if (!needName()) return;
+    homeMsg("");
+    try {
+      const r = await fetch("/api/rooms", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: $("rideName").value || "Ride" }) });
+      const room = await r.json();
+      if (!r.ok) throw new Error(room.error || "Could not create the ride");
+      enterRide(room.code);
+    } catch (e) { homeMsg(e.message); }
+  };
+  $("joinBtn").onclick = async () => {
+    if (!needName()) return;
+    const code = $("code").value.trim().toUpperCase();
+    if (code.length < 4) return homeMsg("Enter the ride code.");
+    homeMsg("");
+    try {
+      const r = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+      if (!r.ok) throw new Error("No ride with that code. Check it with your friend.");
+      enterRide(code);
+    } catch (e) { homeMsg(e.message); }
+  };
+
+  // ---------- entering / leaving ----------
+  function enterRide(code) {
+    S.room = { code, name: "Ride", dest: null };
+    store.set("rc_last", code);
+    $("home").classList.add("hidden");
+    $("ride").classList.remove("hidden");
+    history.replaceState(null, "", `/r/${code}`);
+    $("rideCode").textContent = code;
+    initMap();
+    connect();
+    startGeolocation();
+    requestWake();
+  }
+
+  function leaveRide() {
+    S.leaving = true;
+    if (S.inCall) leaveCall();
+    if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify({ t: "leave" }));
+    if (S.ws) S.ws.close();
+    if (S.watchId != null) navigator.geolocation.clearWatch(S.watchId);
+    if (S.wake) S.wake.release().catch(() => {});
+    location.href = "/";
+  }
+  $("leaveBtn").onclick = () => { if (confirm("Leave this ride and stop sharing your location?")) leaveRide(); };
+
+  $("shareBtn").onclick = async () => {
+    const url = `${location.origin}/r/${S.room.code}`;
+    const text = `Join my ride "${S.room.name}" on RideCrew. Code: ${S.room.code}`;
+    try {
+      if (navigator.share) return await navigator.share({ title: "RideCrew", text, url });
+      await navigator.clipboard.writeText(`${text}\n${url}`);
+      showStatus("Invite link copied", 2500);
+    } catch { /* user cancelled */ }
+  };
+
+  // ---------- websocket ----------
+  function connect() {
+    const ws = new WebSocket(wsUrl());
+    S.ws = ws;
+    ws.onopen = () => {
+      S.reconnect = 0; showStatus("");
+      ws.send(JSON.stringify({ t: "join", room: S.room.code, name: S.name, cid }));
+    };
+    ws.onmessage = (ev) => { try { onMessage(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
+    ws.onclose = () => {
+      if (S.leaving) return;
+      showStatus("Connection lost. Reconnecting…");
+      closeAllPeers();
+      if (S.local) { S.local.getTracks().forEach((t) => t.stop()); S.local = null; }
+      S.inCall = false; renderCall();
+      setTimeout(connect, Math.min(1000 * 2 ** S.reconnect++, 10000));
+    };
+  }
+  const send = (o) => { if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify(o)); };
+
+  function onMessage(m) {
+    switch (m.t) {
+      case "error": showStatus(m.error); S.leaving = true; setTimeout(() => (location.href = "/"), 2500); break;
+      case "state":
+        S.you = m.you; S.room = m.room; S.media = m.media; S.call = new Set(m.call);
+        S.members = new Map(m.members.map((x) => [x.id, x]));
+        $("rideTitle").textContent = S.room.name; renderDest(); renderAll();
+        if (S.lastPos && S.sharing) { sendPos(S.lastPos, true); applyOwnPos(); }
+        break;
+      case "member": S.members.set(m.member.id, m.member); renderAll(); break;
+      case "presence": { const x = S.members.get(m.id); if (x) { x.online = m.online; renderAll(); } break; }
+      case "left": S.members.delete(m.id); S.call.delete(m.id); closePeer(m.id); renderAll(); break;
+      case "pos": { const x = S.members.get(m.id); if (x) { x.pos = m.pos; updateMarker(x); renderRiders(); } break; }
+      case "song": { const x = S.members.get(m.id); if (x) { x.song = m.text; renderRiders(); renderCall(); } break; }
+      case "dest": S.room.dest = m.dest; renderDest(); break;
+      case "media": S.media.push(m.item); renderGallery(); break;
+      case "call": S.call = new Set(m.members); syncPeers(); renderCall(); break;
+      case "sig": onSignal(m.from, m.data); break;
+    }
+  }
+
+  // ---------- map ----------
+  function initMap() {
+    if (S.map) return;
+    S.map = L.map("map", { zoomControl: false }).setView([20.5937, 78.9629], 5);
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: "© OpenStreetMap contributors",
+    }).addTo(S.map);
+    S.map.on("dragstart", () => { S.followMe = false; });
+    S.map.on("click", (e) => {
+      if (!S.pickMode) return;
+      S.pickMode = false;
+      send({ t: "dest", dest: { lat: e.latlng.lat, lng: e.latlng.lng, label: "Pinned location" } });
+      showStatus("Destination set", 2000);
+    });
+    $("fitBtn").onclick = fitAll;
+    $("meBtn").onclick = () => { S.followMe = true; if (S.lastPos) S.map.setView([S.lastPos.lat, S.lastPos.lng], Math.max(S.map.getZoom(), 15)); };
+  }
+
+  function pinElement(m, isMe) {
+    const wrap = el("div", "rider-pin" + (isMe ? " me" : ""));
+    const dot = el("div", "dot", initial(m.name)); dot.style.background = m.color;
+    wrap.append(dot, el("div", "tag", m.name));
+    return wrap;
+  }
+  function updateMarker(m) {
+    const old = S.markers.get(m.id);
+    if (!m.pos) { if (old) { S.map.removeLayer(old); S.markers.delete(m.id); } return; }
+    const isMe = m.id === S.you;
+    const node = pinElement(m, isMe);
+    if (Date.now() - m.pos.ts > STALE_MS) node.classList.add("stale");
+    const icon = L.divIcon({ html: node, className: "", iconSize: [0, 0] });
+    if (old) { old.setLatLng([m.pos.lat, m.pos.lng]); old.setIcon(icon); }
+    else S.markers.set(m.id, L.marker([m.pos.lat, m.pos.lng], { icon, zIndexOffset: isMe ? 1000 : 0 }).addTo(S.map));
+    if (isMe && S.followMe) S.map.setView([m.pos.lat, m.pos.lng], Math.max(S.map.getZoom(), 15));
+  }
+  function renderDestMarker() {
+    if (S.destMarker) { S.map.removeLayer(S.destMarker); S.destMarker = null; }
+    const d = S.room && S.room.dest;
+    if (!d) return;
+    const icon = L.divIcon({ html: el("div", "dest-pin", "🏁"), className: "", iconSize: [0, 0] });
+    S.destMarker = L.marker([d.lat, d.lng], { icon }).addTo(S.map);
+  }
+  function fitAll() {
+    const pts = [];
+    for (const m of S.members.values()) if (m.pos) pts.push([m.pos.lat, m.pos.lng]);
+    if (S.room.dest) pts.push([S.room.dest.lat, S.room.dest.lng]);
+    if (pts.length) { S.followMe = false; S.map.fitBounds(pts, { padding: [60, 60], maxZoom: 16 }); }
+  }
+
+  // ---------- geolocation ----------
+  function startGeolocation() {
+    if (!navigator.geolocation) return showStatus("This device cannot share location.");
+    if (S.watchId != null) return;
+    S.watchId = navigator.geolocation.watchPosition((p) => {
+      S.lastPos = { lat: p.coords.latitude, lng: p.coords.longitude, heading: p.coords.heading, speed: p.coords.speed, acc: p.coords.accuracy };
+      if (!S.sharing) return;
+      sendPos(S.lastPos);
+      applyOwnPos();
+    }, (err) => {
+      showStatus(err.code === 1 ? "Location permission denied. Allow location for this site to share it." : "Cannot get your location right now.");
+    }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
+  }
+  function applyOwnPos() {
+    const me = S.members.get(S.you);
+    if (me && S.lastPos) { me.pos = { ...S.lastPos, ts: Date.now() }; updateMarker(me); renderRiders(); }
+  }
+  function sendPos(p, force) {
+    const now = Date.now();
+    if (!force && now - S.lastSent < 2000) return;
+    S.lastSent = now;
+    const num = (v, lo, hi) => (typeof v === "number" && isFinite(v) && v >= lo && v <= hi ? v : undefined);
+    send({ t: "pos", lat: p.lat, lng: p.lng, heading: num(p.heading, 0, 360), speed: num(p.speed, 0, 200), acc: num(p.acc, 0, 100000) });
+  }
+  // heartbeat: a rider who is parked still counts as "live"
+  setInterval(() => { if (S.sharing && S.lastPos && S.you) { sendPos(S.lastPos, true); applyOwnPos(); } }, 15000);
+  $("shareToggle").onchange = (e) => {
+    S.sharing = e.target.checked;
+    if (!S.sharing) {
+      send({ t: "stop-sharing" });
+      const me = S.members.get(S.you); if (me) { me.pos = null; updateMarker(me); renderRiders(); }
+    } else if (S.lastPos) sendPos(S.lastPos, true);
+  };
+  async function requestWake() {
+    try { if (navigator.wakeLock) S.wake = await navigator.wakeLock.request("screen"); } catch { /* not allowed */ }
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !S.leaving && S.room && !$("ride").classList.contains("hidden")) requestWake(); });
+
+  function showStatus(t, ms) {
+    const bar = $("statusBar"); bar.textContent = t || ""; bar.classList.toggle("show", !!t);
+    if (t && ms) setTimeout(() => { if (bar.textContent === t) showStatus(""); }, ms);
+  }
+
+  // ---------- riders / destination / song ----------
+  function renderDest() {
+    const d = S.room && S.room.dest;
+    $("destLabel").textContent = d ? (d.label || "Pinned location") : "Not set";
+    if (S.map) renderDestMarker();
+  }
+  function renderRiders() {
+    const list = $("riderList"); list.textContent = "";
+    const dest = S.room && S.room.dest;
+    const rows = [...S.members.values()].map((m) => ({ m, d: dest && m.pos ? haversine(m.pos, dest) : null }));
+    rows.sort((a, b) => (a.d ?? 1e12) - (b.d ?? 1e12));
+    for (const { m, d } of rows) {
+      const li = el("li", m.online ? "" : "offline");
+      const av = el("div", "avatar", initial(m.name)); av.style.background = m.color;
+      const info = el("div", "rider-info");
+      info.append(el("div", "name", m.name + (m.id === S.you ? " (you)" : "")));
+      let sub = !m.online ? "Offline" : !m.pos ? "Not sharing location" : `Updated ${ago(m.pos.ts)}`;
+      if (m.pos && m.pos.speed != null && m.online) sub += ` · ${Math.round(m.pos.speed * 3.6)} km/h`;
+      info.append(el("div", "sub", sub));
+      if (m.song) info.append(el("div", "song", "🎵 " + m.song));
+      const dist = el("div", "dist", d != null ? `${fmtDist(d)}\nto go` : "");
+      dist.style.whiteSpace = "pre-line";
+      li.append(av, info, dist); list.append(li);
+    }
+  }
+  function renderAll() {
+    for (const m of S.members.values()) updateMarker(m);
+    for (const id of [...S.markers.keys()]) if (!S.members.has(id)) { S.map.removeLayer(S.markers.get(id)); S.markers.delete(id); }
+    renderRiders(); renderGallery(); renderCall(); renderDest();
+  }
+  setInterval(() => { if (S.map) { for (const m of S.members.values()) updateMarker(m); renderRiders(); } }, 10000);
+
+  $("songBtn").onclick = () => { send({ t: "song", text: $("songInput").value }); showStatus("Now playing updated", 1500); };
+  $("songInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("songBtn").click(); });
+
+  // destination modal
+  const openDest = () => $("destModal").classList.remove("hidden");
+  const closeDest = () => $("destModal").classList.add("hidden");
+  $("destBtn").onclick = openDest; $("destClose").onclick = closeDest;
+  $("destClear").onclick = () => { send({ t: "dest", dest: null }); closeDest(); };
+  $("destPick").onclick = () => { S.pickMode = true; closeDest(); showStatus("Tap the map to set the destination", 4000); };
+  async function searchPlaces() {
+    const q = $("destQuery").value.trim(); if (!q) return;
+    const ul = $("destResults"); ul.textContent = "";
+    ul.append(el("li", "", "Searching…"));
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&q=${encodeURIComponent(q)}`);
+      const data = await r.json(); ul.textContent = "";
+      if (!data.length) ul.append(el("li", "", "No places found. Try a nearby landmark or use Pick on map."));
+      for (const p of data) {
+        const li = el("li", "", p.display_name);
+        li.onclick = () => { send({ t: "dest", dest: { lat: Number(p.lat), lng: Number(p.lon), label: p.display_name.split(",").slice(0, 2).join(",") } }); closeDest(); fitAllSoon(); };
+        ul.append(li);
+      }
+    } catch { ul.textContent = ""; ul.append(el("li", "", "Search failed. Use Pick on map instead.")); }
+  }
+  const fitAllSoon = () => setTimeout(fitAll, 400);
+  $("destSearch").onclick = searchPlaces;
+  $("destQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") searchPlaces(); });
+
+  // ---------- tabs and sheet ----------
+  document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
+    for (const t of ["riders", "media", "call"]) $("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab);
+    $("sheet").classList.remove("collapsed");
+  }));
+  $("handle").onclick = () => {
+    const s = $("sheet");
+    if (s.classList.contains("collapsed")) s.classList.remove("collapsed");
+    else if (s.classList.contains("expanded")) s.classList.remove("expanded");
+    else s.classList.add("expanded");
+  };
+  $("handle").ondblclick = () => $("sheet").classList.toggle("collapsed");
+
+  // ---------- media ----------
+  function renderGallery() {
+    const g = $("gallery"); g.textContent = "";
+    for (const it of [...S.media].reverse()) {
+      const box = el("div", "item");
+      if (it.kind === "image") { const i = el("img"); i.src = it.url; i.loading = "lazy"; i.alt = `Photo by ${it.byName}`; box.append(i); }
+      else { const v = el("video"); v.src = it.url + "#t=0.1"; v.preload = "metadata"; v.muted = true; v.playsInline = true; box.append(v, el("span", "play", "▶")); }
+      box.append(el("div", "by", it.byName));
+      box.onclick = () => openLightbox(it);
+      g.append(box);
+    }
+  }
+  function openLightbox(it) {
+    const body = $("lightboxBody"); body.textContent = "";
+    if (it.kind === "image") { const i = el("img"); i.src = it.url; body.append(i); }
+    else { const v = el("video"); v.src = it.url; v.controls = true; v.autoplay = true; v.playsInline = true; body.append(v); }
+    $("lightbox").classList.remove("hidden");
+  }
+  $("lightbox").onclick = () => { $("lightbox").classList.add("hidden"); $("lightboxBody").textContent = ""; };
+  $("fileInput").onchange = async (e) => {
+    const files = [...e.target.files]; e.target.value = "";
+    const msg = $("uploadMsg");
+    for (const [i, f] of files.entries()) {
+      msg.style.color = "var(--muted)"; msg.textContent = `Uploading ${i + 1} of ${files.length}…`;
+      try {
+        const r = await fetch(`/api/rooms/${S.room.code}/media`, { method: "POST", body: f,
+          headers: { "Content-Type": f.type || "application/octet-stream", "X-Client-Id": cid } });
+        if (!r.ok) throw new Error((await r.json()).error || "Upload failed");
+      } catch (err) { msg.style.color = ""; msg.textContent = `${f.name}: ${err.message}`; return; }
+    }
+    msg.textContent = "";
+  };
+
+  // ---------- group voice call (WebRTC mesh, signalling over the websocket) ----------
+  $("callBtn").onclick = async () => { if (S.inCall) leaveCall(); else await joinCall(); };
+  $("muteBtn").onclick = () => {
+    S.muted = !S.muted;
+    if (S.local) S.local.getAudioTracks().forEach((t) => (t.enabled = !S.muted));
+    $("muteBtn").textContent = S.muted ? "Unmute" : "Mute";
+  };
+  async function joinCall() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return showStatus("Voice calls need HTTPS and a supported browser.", 4000);
+    try {
+      S.local = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }, video: false });
+    } catch { return showStatus("Microphone permission is needed for the call.", 4000); }
+    S.inCall = true; S.muted = false;
+    send({ t: "call-join" }); renderCall();
+  }
+  function leaveCall() {
+    send({ t: "call-leave" });
+    closeAllPeers();
+    if (S.local) S.local.getTracks().forEach((t) => t.stop());
+    S.local = null; S.inCall = false; renderCall();
+  }
+  function renderCall() {
+    $("callBtn").textContent = S.inCall ? "Leave call" : S.call.size ? `Join call (${S.call.size} talking)` : "Start group call";
+    $("callBtn").classList.toggle("primary", !S.inCall);
+    $("muteBtn").classList.toggle("hidden", !S.inCall);
+    $("muteBtn").textContent = S.muted ? "Unmute" : "Mute";
+    const ul = $("callList"); ul.textContent = "";
+    for (const id of S.call) {
+      const m = S.members.get(id); if (!m) continue;
+      const li = el("li"); const av = el("div", "avatar", initial(m.name)); av.style.background = m.color;
+      const info = el("div", "rider-info"); info.append(el("div", "name", m.name + (id === S.you ? " (you)" : "")));
+      const p = S.peers.get(id);
+      info.append(el("div", "sub", id === S.you ? (S.muted ? "Muted" : "Connected") : p ? (p.pc.connectionState === "connected" ? "Connected" : "Connecting…") : "Joining…"));
+      li.append(av, info); ul.append(li);
+    }
+  }
+  function syncPeers() {
+    if (!S.inCall) return;
+    for (const id of S.call) if (id !== S.you && !S.peers.has(id)) createPeer(id);
+    for (const id of [...S.peers.keys()]) if (!S.call.has(id)) closePeer(id);
+  }
+  function createPeer(id) {
+    const pc = new RTCPeerConnection(ICE);
+    const audio = el("audio"); audio.autoplay = true; audio.playsInline = true; $("audioSink").append(audio);
+    const peer = { pc, audio, queue: [], ready: false };
+    S.peers.set(id, peer);
+    S.local.getTracks().forEach((t) => pc.addTrack(t, S.local));
+    pc.onicecandidate = (e) => { if (e.candidate) send({ t: "sig", to: id, data: { cand: e.candidate } }); };
+    pc.ontrack = (e) => { audio.srcObject = e.streams[0]; audio.play().catch(() => {}); };
+    pc.onconnectionstatechange = renderCall;
+    if (S.you < id) { // one side offers, the other answers
+      pc.onnegotiationneeded = async () => {
+        try { await pc.setLocalDescription(await pc.createOffer()); send({ t: "sig", to: id, data: { sdp: pc.localDescription } }); } catch (e) { console.error(e); }
+      };
+    }
+    return peer;
+  }
+  async function onSignal(from, data) {
+    if (!S.inCall || !data) return;
+    const peer = S.peers.get(from) || createPeer(from);
+    const pc = peer.pc;
+    try {
+      if (data.sdp) {
+        await pc.setRemoteDescription(data.sdp); peer.ready = true;
+        for (const c of peer.queue.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+        if (data.sdp.type === "offer") { await pc.setLocalDescription(await pc.createAnswer()); send({ t: "sig", to: from, data: { sdp: pc.localDescription } }); }
+      } else if (data.cand) {
+        if (peer.ready) await pc.addIceCandidate(data.cand).catch(() => {}); else peer.queue.push(data.cand);
+      }
+    } catch (e) { console.error(e); }
+  }
+  function closePeer(id) {
+    const p = S.peers.get(id); if (!p) return;
+    p.pc.close(); p.audio.srcObject = null; p.audio.remove(); S.peers.delete(id);
+  }
+  function closeAllPeers() { for (const id of [...S.peers.keys()]) closePeer(id); }
+
+  // ---------- boot ----------
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+  if (urlCode && store.get("rc_name")) { /* invite link: name saved from before, just press Join */ }
+})();

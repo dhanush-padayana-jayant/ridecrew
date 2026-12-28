@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<title>RideCrew</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+
+<main id="home" class="screen">
+  <div class="brand"><span class="logo">🏍️</span><h1>RideCrew</h1><p>Ride together. See everyone live.</p></div>
+
+  <label class="field">Your name
+    <input id="name" maxlength="24" placeholder="e.g. Dhanush" autocomplete="nickname">
+  </label>
+
+  <section class="card">
+    <h2>Start a ride</h2>
+    <label class="field">Ride name
+      <input id="rideName" maxlength="40" placeholder="Sunday morning ride">
+    </label>
+    <button id="createBtn" class="primary">Create ride</button>
+    <p class="hint">You can set the destination once you are in.</p>
+  </section>
+
+  <section class="card">
+    <h2>Join a ride</h2>
+    <label class="field">Ride code
+      <input id="code" maxlength="8" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
+    </label>
+    <button id="joinBtn">Join ride</button>
+  </section>
+
+  <p id="homeMsg" class="msg" role="alert"></p>
+  <p class="safety">Safety first: never handle your phone while riding. Mount it, use earphones for the group call, and let a passenger or a stop handle everything else.</p>
+</main>
+
+<main id="ride" class="screen hidden">
+  <header class="topbar">
+    <div class="title"><strong id="rideTitle">Ride</strong><span id="rideCode" class="code"></span></div>
+    <div class="top-actions">
+      <button id="shareBtn" class="icon" title="Share invite link" aria-label="Share invite link">🔗</button>
+      <button id="leaveBtn" class="icon" title="Leave ride" aria-label="Leave ride">⏻</button>
+    </div>
+  </header>
+  <div id="statusBar" class="status"></div>
+  <div id="map" aria-label="Live map"></div>
+  <div class="map-buttons">
+    <button id="fitBtn" class="round" title="Show everyone" aria-label="Show everyone">⤢</button>
+    <button id="meBtn" class="round" title="Center on me" aria-label="Center on me">◎</button>
+  </div>
+
+  <section id="sheet" class="sheet">
+    <div class="handle" id="handle"><span></span></div>
+    <nav class="tabs" role="tablist">
+      <button data-tab="riders" class="active" role="tab">Riders</button>
+      <button data-tab="media" role="tab">Photos &amp; videos</button>
+      <button data-tab="call" role="tab">Group call</button>
+    </nav>
+
+    <div id="tab-riders" class="tabpane">
+      <div class="dest-row">
+        <div><span class="label">Destination</span><strong id="destLabel">Not set</strong></div>
+        <button id="destBtn">Set</button>
+      </div>
+      <div class="song-row">
+        <input id="songInput" maxlength="80" placeholder="🎵 What are you listening to?">
+        <button id="songBtn">Share</button>
+      </div>
+      <label class="switch"><input type="checkbox" id="shareToggle" checked> Share my live location</label>
+      <ul id="riderList" class="riders"></ul>
+    </div>
+
+    <div id="tab-media" class="tabpane hidden">
+      <label class="upload">
+        <input id="fileInput" type="file" accept="image/*,video/*" multiple hidden>
+        <span>＋ Add photos / videos (max 40 MB each)</span>
+      </label>
+      <p id="uploadMsg" class="msg"></p>
+      <div id="gallery" class="gallery"></div>
+    </div>
+
+    <div id="tab-call" class="tabpane hidden">
+      <p class="hint">Everyone who joins is connected to the same voice call. Use earphones. Works best with up to 6 riders.</p>
+      <div class="call-actions">
+        <button id="callBtn" class="primary">Join group call</button>
+        <button id="muteBtn" class="hidden">Mute</button>
+      </div>
+      <ul id="callList" class="riders"></ul>
+      <div id="audioSink"></div>
+    </div>
+  </section>
+</main>
+
+<div id="destModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Set destination">
+  <div class="modal-body">
+    <h2>Destination</h2>
+    <div class="song-row">
+      <input id="destQuery" placeholder="Search a place or address">
+      <button id="destSearch">Search</button>
+    </div>
+    <ul id="destResults" class="results"></ul>
+    <div class="modal-actions">
+      <button id="destPick">Pick on map</button>
+      <button id="destClear">Clear</button>
+      <button id="destClose">Close</button>
+    </div>
+  </div>
+</div>
+
+<div id="lightbox" class="modal hidden"><div id="lightboxBody" class="lightbox"></div></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
