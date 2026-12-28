@@ -666,7 +666,9 @@ const server = http.createServer(async (req, res) => {
     json(res, 404, { error: "Not found" });
   } catch (e) {
     console.error("request failed:", req.method, p, e.message);
-    if (!res.headersSent) json(res, e instanceof SyntaxError || e.message === "too large" ? 400 : 500, { error: "Request failed" });
+    const schema = /42703|PGRST204|PGRST200|column .* does not exist/i.test(e.message);
+    if (!res.headersSent) json(res, e instanceof SyntaxError || e.message === "too large" ? 400 : 500,
+      { error: schema ? "The database is missing the newest columns. Run supabase/schema.sql again in the Supabase SQL Editor." : "Request failed" });
   }
 });
 
