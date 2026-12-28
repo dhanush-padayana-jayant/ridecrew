@@ -5,6 +5,7 @@ A live app for riding groups. Create a ride, share the code, and everyone sees e
 **Features**
 - **Live location** of every rider, with the name shown below the marker
 - **Destination** search (or pick on the map); each rider sees their straight-line distance to go
+- **Route and navigation**: a route line with time and distance, then **Start** for follow mode with next-turn banner, off-route re-routing and optional voice directions. Everyone's live position stays on the map; tap ⤢ to zoom out to the whole group, ◎ to snap back to you
 - **Now playing**: riders post what they are listening to (typed by hand, see limits)
 - **Photos and videos** shared into the ride's gallery
 - **Group voice call**: tap join and everyone in the call hears each other (WebRTC)
@@ -41,7 +42,8 @@ A Dockerfile is included for other hosts. It has not been built or run by the au
 - **Not tested on real phones yet.** Server logic is covered by automated tests, and a two-browser end-to-end test (with a stand-in map library) checks riders, destination, song, photo upload and the voice connection. Real GPS, map tiles and microphones were not exercised.
 - Group voice uses Google's STUN server and **no TURN relay**, so on some mobile networks or firewalls the call may fail to connect. Mesh calls also get heavy beyond ~6 riders.
 - "Now playing" is typed manually. Reading Spotify automatically needs OAuth with Spotify's API and is not built.
-- Distance to destination is a straight line, not a route.
+- Routes come from the free public OSRM demo server (car roads, no live traffic, no bike-specific routing). It is not meant for heavy use and may be slow or unavailable; the app falls back to straight-line distance. Each rider's route starts from their own position. The map stays north-up (it does not rotate like Google Maps).
+- The rider list distance is a straight line, while the route bar shows road distance for you.
 - Everything is in memory: a server restart ends all rides. Free hosts also wipe uploaded files on restart and may sleep when idle.
 - Anyone with a ride code can see locations in that ride. Share codes only with your group.
 

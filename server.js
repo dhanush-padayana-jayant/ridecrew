@@ -356,7 +356,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("Content-Security-Policy",
     "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; " +
     "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; media-src 'self' blob:; " +
-    "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org; manifest-src 'self'; frame-ancestors 'none'");
+    "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org https://router.project-osrm.org; manifest-src 'self'; frame-ancestors 'none'");
   try {
     if (p === "/health") return json(res, 200, { status: "ok", rooms: rooms.size });
 
