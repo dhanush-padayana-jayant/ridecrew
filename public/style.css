@@ -126,3 +126,16 @@ button.wide { width:100%; margin-bottom:10px; }
 .nav-sum span { font-size:13px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 .song-row button { width:auto !important; }
+
+.summary { position:fixed; inset:0; z-index:90; background:#070d1c; display:flex; flex-direction:column; padding:max(10px, env(safe-area-inset-top)) 12px max(10px, env(safe-area-inset-bottom)); overflow:auto; }
+.summary-top { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+.summary-top strong { font-size:18px; }
+.summary-top button { min-height:40px; padding:6px 18px; }
+.sum-chips { display:flex; gap:8px; overflow-x:auto; padding-bottom:8px; }
+.sum-chips button { flex:none; min-height:38px; padding:6px 14px; border-radius:999px; font-size:14px; }
+.sum-chips button.active { background:var(--accent); border-color:var(--accent); color:#1a0f05; font-weight:700; }
+.sum-canvas { flex:1; min-height:0; display:flex; justify-content:center; align-items:center; }
+.sum-canvas canvas { max-width:100%; max-height:100%; aspect-ratio:9/16; border-radius:14px; box-shadow:0 10px 40px rgba(0,0,0,.6); object-fit:contain; }
+.sum-actions { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+.sum-actions button { flex:1; min-width:120px; }
+.summary .hint { text-align:center; margin:8px 0 0; }

@@ -68,6 +68,7 @@
     <div class="title"><strong id="rideTitle">Ride</strong><span id="rideCode" class="code"></span></div>
     <div class="top-actions">
       <button id="shareBtn" class="icon" title="Share invite link" aria-label="Share invite link">🔗</button>
+      <button id="finishBtn" class="icon" title="Finish the ride and get ride cards" aria-label="Finish ride">🏁</button>
       <button id="leaveBtn" class="icon" title="Leave ride" aria-label="Leave ride">⏻</button>
     </div>
   </header>
@@ -148,6 +149,18 @@
 </div>
 
 <div id="lightbox" class="modal hidden"><div class="lightbox"><div id="lightboxBody"></div><div class="lightbar"><span id="lightMeta"></span><a id="lightDl" class="dl-btn" download>⬇ Download</a><button id="lightClose">Close</button></div></div></div>
+
+<div id="summary" class="summary hidden" role="dialog" aria-modal="true" aria-label="Ride summary">
+  <div class="summary-top"><strong>Ride complete 🏁</strong><button id="sumDone" class="primary">Done</button></div>
+  <div id="sumChips" class="sum-chips"></div>
+  <div class="sum-canvas"><canvas id="sumCanvas" width="1080" height="1920"></canvas></div>
+  <div class="sum-actions">
+    <button id="sumDl" class="primary">⬇ Download this card</button>
+    <button id="sumDlBoth">⬇ Group + my card</button>
+    <button id="sumShare">Share</button>
+  </div>
+  <p class="hint">Cards are drawn from the GPS tracks recorded during the ride. Riders who never shared a location have no route.</p>
+</div>
 
 <div id="authModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Log in or sign up">
   <div class="modal-body">

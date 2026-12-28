@@ -132,8 +132,10 @@
         S.you = m.you; S.room = m.room; S.media = m.media; S.call = new Set(m.call);
         S.members = new Map(m.members.map((x) => [x.id, x]));
         $("rideTitle").textContent = S.room.name; renderDest(); renderAll();
+        if (m.summary) { showSummary(m.summary); break; }
         if (S.lastPos && S.sharing) { sendPos(S.lastPos, true); applyOwnPos(); }
         break;
+      case "ended": showSummary(m.summary); break;
       case "member": S.members.set(m.member.id, m.member); renderAll(); break;
       case "presence": { const x = S.members.get(m.id); if (x) { x.online = m.online; renderAll(); } break; }
       case "left": S.members.delete(m.id); S.call.delete(m.id); closePeer(m.id); renderAll(); break;
@@ -354,6 +356,156 @@
     msg.textContent = "";
   };
 
+
+  // ---------- end-of-ride cards (drawn on a canvas, nothing is uploaded) ----------
+  const kmTxt = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 100000 ? 1 : 0)} km`);
+  const durTxt = (ms) => { const m = Math.round(ms / 60000); return m < 1 ? "< 1 min" : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} m`; };
+  function fitText(ctx, text, maxW, size, weight = "800") {
+    for (; size > 28; size -= 4) { ctx.font = `${weight} ${size}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`; if (ctx.measureText(text).width <= maxW) break; }
+    return size;
+  }
+  function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+  function drawCard(canvas, sum, rider) {
+    const W = 1080, H = 1920, ctx = canvas.getContext("2d");
+    const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#0b1220"); g.addColorStop(0.55, "#1b2a55"); g.addColorStop(1, "#3a1d0b");
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    const glow = ctx.createRadialGradient(W - 100, 120, 10, W - 100, 120, 620); glow.addColorStop(0, "rgba(249,115,22,.55)"); glow.addColorStop(1, "rgba(249,115,22,0)");
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, W, H);
+    ctx.textBaseline = "alphabetic";
+    // header
+    ctx.fillStyle = "#fff"; ctx.font = `800 44px ${FONT}`; ctx.fillText("🏍️ RideCrew", 60, 105);
+    ctx.fillStyle = "#9db0d8"; ctx.font = `500 36px ${FONT}`; ctx.textAlign = "right";
+    ctx.fillText(new Date(sum.startedAt || sum.endedAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }), W - 60, 105); ctx.textAlign = "left";
+    // title
+    const title = rider ? `${rider.name}'s ride` : sum.name;
+    ctx.fillStyle = "#fff"; const ts = fitText(ctx, title, W - 120, 92); ctx.fillText(title, 60, 250);
+    ctx.fillStyle = rider ? rider.color : "#f97316"; ctx.font = `700 40px ${FONT}`;
+    ctx.fillText(rider ? sum.name : `Group ride · ${sum.riders.length} rider${sum.riders.length === 1 ? "" : "s"}`, 60, 250 + Math.round(ts * 0.2) + 46);
+
+    // route panel
+    const px = 60, py = 400, pw = W - 120, ph = 800;
+    roundRect(ctx, px, py, pw, ph, 36); ctx.fillStyle = "rgba(6,12,28,.72)"; ctx.fill();
+    ctx.strokeStyle = "rgba(148,163,184,.18)"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.save(); roundRect(ctx, px, py, pw, ph, 36); ctx.clip();
+    ctx.strokeStyle = "rgba(148,163,184,.08)"; ctx.lineWidth = 2;
+    for (let x = px; x < px + pw; x += 80) { ctx.beginPath(); ctx.moveTo(x, py); ctx.lineTo(x, py + ph); ctx.stroke(); }
+    for (let y = py; y < py + ph; y += 80) { ctx.beginPath(); ctx.moveTo(px, y); ctx.lineTo(px + pw, y); ctx.stroke(); }
+    const trails = (rider ? [rider] : sum.riders).filter((r) => r.trail && r.trail.length > 1);
+    const pts = trails.flatMap((r) => r.trail);
+    let showDest = false;
+    if (sum.dest && pts.length) {
+      // draw the flag only when the destination is near the recorded route, otherwise it shrinks the route to a dot
+      const la = pts.map((p) => p[0]), ln = pts.map((p) => p[1]);
+      const mid = { lat: (Math.min(...la) + Math.max(...la)) / 2, lng: (Math.min(...ln) + Math.max(...ln)) / 2 };
+      const spanM = haversine({ lat: Math.min(...la), lng: Math.min(...ln) }, { lat: Math.max(...la), lng: Math.max(...ln) });
+      showDest = haversine(mid, sum.dest) <= Math.max(spanM * 1.5, 1000);
+    }
+    if (showDest) pts.push([sum.dest.lat, sum.dest.lng]);
+    if (pts.length > 1) {
+      const lats = pts.map((p) => p[0]), lngs = pts.map((p) => p[1]);
+      const minLa = Math.min(...lats), maxLa = Math.max(...lats), minLn = Math.min(...lngs), maxLn = Math.max(...lngs);
+      const k = Math.cos(((minLa + maxLa) / 2) * Math.PI / 180);
+      const spanX = Math.max((maxLn - minLn) * k, 1e-5), spanY = Math.max(maxLa - minLa, 1e-5);
+      const s = Math.min((pw - 200) / spanX, (ph - 200) / spanY);
+      const ox = px + pw / 2 - ((minLn + maxLn) / 2) * k * s, oy = py + ph / 2 + ((minLa + maxLa) / 2) * s;
+      const P = (p) => [ox + p[1] * k * s, oy - p[0] * s];
+      ctx.lineJoin = "round"; ctx.lineCap = "round";
+      for (const r of trails) {
+        ctx.beginPath(); r.trail.forEach((p, i) => { const [x, y] = P(p); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+        ctx.strokeStyle = r.color; ctx.globalAlpha = 0.28; ctx.lineWidth = 26; ctx.stroke();
+        ctx.globalAlpha = 1; ctx.lineWidth = 9; ctx.stroke();
+        const [sx, sy] = P(r.trail[0]), [ex, ey] = P(r.trail[r.trail.length - 1]);
+        ctx.fillStyle = "#22c55e"; ctx.beginPath(); ctx.arc(sx, sy, 15, 0, 7); ctx.fill(); ctx.strokeStyle = "#fff"; ctx.lineWidth = 5; ctx.stroke();
+        ctx.fillStyle = r.color; ctx.beginPath(); ctx.arc(ex, ey, 17, 0, 7); ctx.fill(); ctx.stroke();
+      }
+      if (showDest) { const [dx, dy] = P([sum.dest.lat, sum.dest.lng]); ctx.font = `64px ${FONT}`; ctx.fillStyle = "#fff"; ctx.fillText("🏁", dx - 12, dy + 6); }
+    } else {
+      ctx.fillStyle = "#6b7ba3"; ctx.font = `600 40px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("No route recorded", px + pw / 2, py + ph / 2); ctx.textAlign = "left";
+    }
+    ctx.restore();
+
+    // stats
+    const longest = sum.riders.reduce((m, r) => Math.max(m, r.dist), 0);
+    const top = sum.riders.reduce((m, r) => Math.max(m, r.topKmh), 0);
+    const rideMs = Math.max(0, (sum.finishedAt || sum.endedAt) - (sum.startedAt || sum.endedAt));
+    const cells = rider
+      ? [["Distance", kmTxt(rider.dist)], ["Ride time", durTxt(rider.durationMs)], ["Top speed", `${rider.topKmh} km/h`], ["Avg moving speed", `${rider.avgKmh} km/h`]]
+      : [["Distance", kmTxt(longest)], ["Ride time", durTxt(rideMs)], ["Top speed", `${top} km/h`], ["Photos & videos", String(sum.media)]];
+    cells.forEach(([label, value], i) => {
+      const x = 60 + (i % 2) * 500, y = 1250 + Math.floor(i / 2) * 150;
+      ctx.fillStyle = "#8fa0c4"; ctx.font = `600 32px ${FONT}`; ctx.fillText(label.toUpperCase(), x, y);
+      ctx.fillStyle = "#fff"; fitText(ctx, value, 460, 70); ctx.fillText(value, x, y + 72);
+    });
+    // group leaderboard, or destination line for a single rider
+    if (!rider) {
+      const rows = sum.riders.slice(0, 5), maxD = Math.max(1, ...rows.map((r) => r.dist));
+      rows.forEach((r, i) => {
+        const y = 1600 + i * 52;
+        ctx.fillStyle = r.color; ctx.beginPath(); ctx.arc(76, y - 10, 14, 0, 7); ctx.fill();
+        ctx.fillStyle = "#fff"; ctx.font = `600 34px ${FONT}`; ctx.fillText(r.name.slice(0, 16), 108, y);
+        ctx.fillStyle = "rgba(255,255,255,.12)"; roundRect(ctx, 430, y - 28, 380, 20, 10); ctx.fill();
+        ctx.fillStyle = r.color; roundRect(ctx, 430, y - 28, Math.max(20, 380 * (r.dist / maxD)), 20, 10); ctx.fill();
+        ctx.fillStyle = "#c7d2f0"; ctx.textAlign = "right"; ctx.fillText(kmTxt(r.dist), W - 60, y); ctx.textAlign = "left";
+      });
+    } else if (sum.dest && sum.dest.label) {
+      ctx.fillStyle = "#8fa0c4"; ctx.font = `600 32px ${FONT}`; ctx.fillText("DESTINATION", 60, 1600);
+      ctx.fillStyle = "#fff"; fitText(ctx, sum.dest.label, W - 120, 52, "700"); ctx.fillText(sum.dest.label, 60, 1660);
+    }
+    ctx.fillStyle = "#6b7ba3"; ctx.font = `500 32px ${FONT}`; ctx.textAlign = "center"; ctx.fillText("Ride together. See everyone live.  ·  RideCrew", W / 2, 1865); ctx.textAlign = "left";
+  }
+
+  let sumPick = 0;
+  const cardName = () => (sumPick === 0 ? "group" : S.summary.riders[sumPick - 1].name).replace(/[^\w-]+/g, "_");
+  function selectCard(i) {
+    sumPick = i;
+    [...$("sumChips").children].forEach((b, n) => b.classList.toggle("active", n === i));
+    drawCard($("sumCanvas"), S.summary, i === 0 ? null : S.summary.riders[i - 1]);
+  }
+  function showSummary(sum) {
+    if (S.summary && S.summary.endedAt === sum.endedAt && !$("summary").classList.contains("hidden")) return;
+    S.summary = sum; S.sharing = false;
+    if (S.watchId != null) { navigator.geolocation.clearWatch(S.watchId); S.watchId = null; }
+    if (S.navigating) stopNav(true, true);
+    store.set("rc_nav", "");
+    const chips = $("sumChips"); chips.textContent = "";
+    const mine = (S.members.get(S.you) || {}).name || S.name;
+    const mk = (label, i) => { const b = el("button", "", label); b.onclick = () => selectCard(i); chips.append(b); };
+    mk("👥 Group", 0);
+    sum.riders.forEach((r, i) => mk(r.name === mine ? `${r.name} (you)` : r.name, i + 1));
+    $("summary").classList.remove("hidden");
+    const meIdx = sum.riders.findIndex((r) => r.name === mine);
+    selectCard(0);
+    S.myCardIdx = meIdx >= 0 ? meIdx + 1 : 0;
+  }
+  const canvasBlob = (canvas) => new Promise((res) => canvas.toBlob(res, "image/png"));
+  async function renderBlob(i) {
+    const c = document.createElement("canvas"); c.width = 1080; c.height = 1920;
+    drawCard(c, S.summary, i === 0 ? null : S.summary.riders[i - 1]);
+    return canvasBlob(c);
+  }
+  function saveBlob(blob, name) {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  }
+  const fileName = (i) => `ridecrew-${i === 0 ? "group" : S.summary.riders[i - 1].name.replace(/[^\w-]+/g, "_")}.png`;
+  $("sumDl").onclick = async () => saveBlob(await renderBlob(sumPick), fileName(sumPick));
+  $("sumDlBoth").onclick = async () => {
+    saveBlob(await renderBlob(0), fileName(0));
+    if (S.myCardIdx) setTimeout(async () => saveBlob(await renderBlob(S.myCardIdx), fileName(S.myCardIdx)), 600);
+  };
+  $("sumShare").onclick = async () => {
+    const blob = await renderBlob(sumPick), file = new File([blob], fileName(sumPick), { type: "image/png" });
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) await navigator.share({ files: [file], title: "My RideCrew ride" });
+      else saveBlob(blob, fileName(sumPick));
+    } catch { /* cancelled */ }
+  };
+  $("sumDone").onclick = () => leaveRide();
+  $("finishBtn").onclick = () => {
+    if (confirm("Finish the ride for everyone? This creates the ride cards for the whole group.")) send({ t: "finish" });
+  };
+
   // ---------- group voice call (WebRTC mesh, signalling over the websocket) ----------
   $("callBtn").onclick = async () => { if (S.inCall) leaveCall(); else await joinCall(); };
   $("muteBtn").onclick = () => {
@@ -508,7 +660,7 @@
     $("navEta").textContent = mins(dur) + " · " + km(pr.remaining);
     $("navSub").textContent = "Arrive " + new Date(Date.now() + dur * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · " + (S.room.dest.label || "Destination");
     if (S.navigating) {
-      if (pr.remaining < 30) { $("navIcon").textContent = "🏁"; $("navDist").textContent = ""; $("navText").textContent = "You have arrived"; speak("You have arrived"); return stopNav(false, true); }
+      if (pr.remaining < 30) { $("navIcon").textContent = "🏁"; $("navDist").textContent = ""; $("navText").textContent = "You have arrived"; speak("You have arrived"); showStatus("You have arrived! Tap 🏁 at the top to finish the ride and get your ride cards.", 10000); return stopNav(false, true); }
       // next manoeuvre = first step whose start point is still ahead of us on the route
       const covered = r.cum[r.cum.length - 1] - pr.remaining;
       let run = 0, next = r.steps[r.steps.length - 1], toNext = pr.remaining;
