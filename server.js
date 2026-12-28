@@ -22,7 +22,7 @@ const store = createStore({ dataDir: DATA_DIR, uploadDir: UPLOAD_DIR });
 const LIMITS = {
   rooms: 300, members: 12, mediaPerRoom: 60, uploadBytes: 40 * 1024 * 1024,
   wsPayload: 64 * 1024, msgsPerSec: 25, roomIdleMs: 12 * 3600 * 1000,
-  offlineKeepMs: 10 * 60 * 1000,
+  offlineKeepMs: 3 * 3600 * 1000,
 };
 const COLORS = ["#ef4444", "#3b82f6", "#10b981", "#f59e0b", "#8b5cf6", "#ec4899",
   "#14b8a6", "#f97316", "#6366f1", "#84cc16", "#06b6d4", "#e11d48"];
