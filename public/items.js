@@ -89,7 +89,7 @@
     return u < 0 ? -1 : u + 1;
   }
   const isUnlocked = (slot, id, rides) => { const n = unlockRide(slot, id); return n >= 0 && n <= rides; };
-  const cleanPlate = (t) => String(t == null ? "" : t).toUpperCase().replace(/[^A-Z0-9 -]/g, "").replace(/\s+/g, " ").trim().slice(0, 10);
+  const cleanPlate = (t) => String(t == null ? "" : t).toUpperCase().replace(/[^A-Z0-9 .-]/g, "").replace(/\s+/g, " ").trim().slice(0, 13);
 
   /** Returns a clean look, or {error}. Every chosen item must exist and be unlocked for `rides` finished rides. */
   function validateLook(input, rides) {
@@ -114,7 +114,7 @@
     const helmet = (find("helmet", look.helmet) || ITEMS.helmet[0]).p, jacket = (find("jacket", look.jacket) || ITEMS.jacket[0]).p;
     const plate = (find("plate", look.plate) || ITEMS.plate[0]).p;
     const uid = "g" + (uidCounter++);
-    const ground = 196, wr = bike.wr, rx = 100, ry = ground - wr, fx = rx + bike.wb, fy = ry;
+    const ground = 196, wr = bike.wr, rx = 122, ry = ground - wr, fx = rx + bike.wb, fy = ry;
     const sx = rx + bike.wb * 0.3, sy = ry - bike.seat + 8;          // seat centre
     const bx = fx - bike.wb * (bike.long ? 0.2 : 0.16), by = sy - bike.bar; // handlebar grip
     const fill = paint.c2 ? `url(#${uid})` : paint.c;
@@ -145,7 +145,8 @@
     s += `<circle cx="${bx + 14}" cy="${by + 20}" r="6.5" fill="#fde68a" stroke="#92400e" stroke-width="1.5"/>`; // headlight
     // number plate under the tail
     const px = rx - wr - 8, py = ry - wr * 0.55 + 4;
-    s += `<g transform="translate(${px - 42} ${py}) rotate(-6)"><rect width="58" height="22" rx="4" fill="${plate.bg}" stroke="#0b0f19" stroke-width="1.5"/><text x="29" y="15.5" text-anchor="middle" font-family="monospace" font-weight="700" font-size="${look.plateText.length > 8 ? 9 : 11}" fill="${plate.fg}">${esc(look.plateText)}</text></g>`;
+    const pl = look.plateText.length, pw = Math.max(58, pl * 5.4 + 14);
+    s += `<g transform="translate(${px - pw + 16} ${py}) rotate(-6)"><rect width="${pw}" height="22" rx="4" fill="${plate.bg}" stroke="#0b0f19" stroke-width="1.5"/><text x="${pw / 2}" y="15" text-anchor="middle" font-family="monospace" font-weight="700" font-size="${pl > 8 ? 8.5 : 11}" fill="${plate.fg}">${esc(look.plateText)}</text></g>`;
     // rider
     const hip = { x: sx - 8, y: sy - 8 }, sh = { x: hip.x + 14 + bike.lean, y: hip.y - 42 };
     const hand = { x: bx - 8, y: by - 2 }, knee = { x: hip.x + 34, y: hip.y + 4 }, foot = { x: sx + bike.wb * 0.26, y: ry + (bike.scoot ? 14 : 2) };
@@ -165,7 +166,7 @@
       if (helmet.stripe) s += `<path d="M ${head.x - 12} ${head.y - 8} Q ${head.x} ${head.y - 20} ${head.x + 12} ${head.y - 8}" stroke="${helmet.stripe}" stroke-width="4" fill="none"/>`;
       s += `<path d="M ${head.x + 2} ${head.y - 4} L ${head.x + 15} ${head.y - 3} Q ${head.x + 14} ${head.y + 8} ${head.x + 4} ${head.y + 9} Z" fill="#0f172a" opacity=".92"/>`; // visor
     }
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 220" role="img" aria-label="Your rider"><defs>${defs}</defs>${s}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 220" role="img" aria-label="Your rider"><defs>${defs}</defs>${s}</svg>`;
   }
 
   const api = { SLOTS, ITEMS, UNLOCKS, STARTERS, DEFAULT_LOOK, find, unlockRide, isUnlocked, validateLook, cleanPlate, withDefaults, riderSvg };
