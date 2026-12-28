@@ -1,0 +1,54 @@
+# RideCrew 🏍️
+
+A live app for riding groups. Create a ride, share the code, and everyone sees each other on a map in real time, with names under their dots.
+
+**Features**
+- **Live location** of every rider, with the name shown below the marker
+- **Destination** search (or pick on the map); each rider sees their straight-line distance to go
+- **Now playing**: riders post what they are listening to (typed by hand, see limits)
+- **Photos and videos** shared into the ride's gallery
+- **Group voice call**: tap join and everyone in the call hears each other (WebRTC)
+- Installable on a phone home screen (PWA); no accounts, no app store
+
+## How it works
+
+A zero-dependency Node.js server (`server.js`) holds rides in memory and talks to the browsers over a hand-written WebSocket (RFC 6455) implementation. The front end (`public/`) is plain JavaScript with [Leaflet](https://leafletjs.com) and OpenStreetMap tiles. Voice is a peer-to-peer audio mesh; the WebSocket only relays the signalling.
+
+- Rides are a 6-character code; anyone with the code can join (max 12 riders)
+- Position is shared only while "Share my live location" is on and you are in the ride; leaving stops it
+- Rides idle for 12 hours are deleted along with their uploads
+
+## Run locally
+
+```bash
+node server.js          # needs Node 20+, nothing to install
+# open http://localhost:3000
+npm test                # 9 server tests
+```
+
+On a phone, GPS and the microphone only work over **HTTPS** (or localhost), so for real use deploy it.
+
+## Deploy (free option: Render)
+
+1. Push this repo to your GitHub (already done if you are reading this there).
+2. On [render.com](https://render.com): New → Web Service → connect the repo. It picks up `render.yaml` (start command `node server.js`).
+3. Open the `https://….onrender.com` URL on your phone, create a ride, send the link to friends.
+
+A Dockerfile is included for other hosts. It has not been built or run by the author.
+
+## Honest limitations
+
+- **Not tested on real phones yet.** Server logic is covered by automated tests, and a two-browser end-to-end test (with a stand-in map library) checks riders, destination, song, photo upload and the voice connection. Real GPS, map tiles and microphones were not exercised.
+- Group voice uses Google's STUN server and **no TURN relay**, so on some mobile networks or firewalls the call may fail to connect. Mesh calls also get heavy beyond ~6 riders.
+- "Now playing" is typed manually. Reading Spotify automatically needs OAuth with Spotify's API and is not built.
+- Distance to destination is a straight line, not a route.
+- Everything is in memory: a server restart ends all rides. Free hosts also wipe uploaded files on restart and may sleep when idle.
+- Anyone with a ride code can see locations in that ride. Share codes only with your group.
+
+## Safety
+
+Never handle your phone while riding. Mount it, use earphones for the call, and let a passenger or a stop handle the controls.
+
+## Tests
+
+`test/server.test.js` (node:test) and `e2e/e2e.py` (Playwright, Python).
