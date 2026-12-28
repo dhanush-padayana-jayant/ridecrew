@@ -1,0 +1,105 @@
+"""Browser test for accounts, friends, invites, downloads and the new home screen. Run: python3 e2e_accounts.py"""
+import subprocess, time, os, sys, struct, zlib, tempfile
+from playwright.sync_api import sync_playwright
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PORT = 3112
+tmp = tempfile.mkdtemp(prefix="ride_acc_")
+env = dict(os.environ, PORT=str(PORT), UPLOAD_DIR=tmp + "/up", DATA_DIR=tmp + "/data", SESSION_SECRET="e2e")
+srv = subprocess.Popen(["node", os.path.join(HERE, "..", "server.js")], env=env)
+time.sleep(1)
+BASE = f"http://127.0.0.1:{PORT}"
+STUB = open(os.path.join(HERE, "leaflet_stub.js")).read()
+
+def png_bytes():
+    def chunk(t, d): c = struct.pack(">I", len(d)) + t + d; return c + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    raw = b"".join(b"\x00" + bytes([255, 100, 0]) * 8 for _ in range(8))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+def setup(ctx):
+    def route(r):
+        u = r.request.url
+        if u.endswith("leaflet.js"): r.fulfill(body=STUB, content_type="text/javascript")
+        elif "leaflet.css" in u: r.fulfill(body="", content_type="text/css")
+        else: r.continue_()
+    ctx.route("**/*", route)
+
+results = []
+def check(name, cond):
+    results.append((name, bool(cond))); print(("PASS " if cond else "FAIL ") + name)
+
+def signup(page, user):
+    page.goto(BASE); page.click("#loginBtn"); page.click("#authSwitch")
+    page.fill("#authUser", user); page.fill("#authPass", "secret12"); page.click("#authSubmit")
+    page.wait_for_function("!document.getElementById('userChip').classList.contains('hidden')")
+
+try:
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        def ctx(lat, lng):
+            c = b.new_context(bypass_csp=True, viewport={"width": 390, "height": 800}, geolocation={"latitude": lat, "longitude": lng}, permissions=["geolocation"])
+            setup(c); return c
+        c1, c2 = ctx(12.97, 77.59), ctx(12.99, 77.62)
+        a, r = c1.new_page(), c2.new_page()
+        errs = []
+        for pg in (a, r): pg.on("pageerror", lambda e: errs.append(str(e)))
+
+        a.goto(BASE)
+        check("home shows the hero and both start/join cards", "See everyone live" in a.inner_text(".hero") and a.is_visible("#createBtn") and a.is_visible("#joinBtn"))
+        check("friends card hidden for guests", a.is_hidden("#friendsCard"))
+
+        signup(a, "Asha_R"); signup(r, "ravi_k")
+        check("signed-in chip shows display name", a.inner_text("#userName") == "Asha_R")
+        check("name field hidden once logged in", a.is_hidden("#nameField"))
+        a.fill("#friendName", "nobody_xx"); a.click("#friendAdd")
+        a.wait_for_function("document.getElementById('friendMsg').textContent.length > 0")
+        check("unknown username is reported", "No rider" in a.inner_text("#friendMsg"))
+        a.fill("#friendName", "ravi_k"); a.click("#friendAdd")
+        a.wait_for_function("document.getElementById('friendMsg').textContent.includes('sent')")
+        r.wait_for_function("!document.getElementById('friendsBadge').classList.contains('hidden')")
+        check("other user gets a live friend-request badge", r.inner_text("#friendsBadge") == "1")
+        r.click("#friendList button.primary")
+        r.wait_for_function("document.querySelectorAll('#friendList .dot-on, #friendList .dot-off').length === 1")
+        check("request accepted; friend listed", "Asha_R" in r.inner_text("#friendList"))
+        a.reload(); a.wait_for_function("document.querySelectorAll('#friendList .dot-on').length === 1")
+        check("session survives a reload and friend shows online", "online" in a.inner_text("#friendList"))
+
+        a.fill("#rideName", "Dawn run"); a.click("#createBtn"); a.wait_for_selector("#ride:not(.hidden)")
+        code = a.inner_text("#rideCode")
+        a.click("button[data-tab=riders]") if a.is_visible("button[data-tab=riders]") else None
+        check("invite button visible when logged in", a.is_visible("#inviteBtn"))
+        a.click("#inviteBtn"); a.wait_for_function("document.querySelectorAll('#inviteList button').length === 1")
+        a.click("#inviteList button")
+        r.wait_for_selector("#toast:not(.hidden)")
+        check("friend gets an invite prompt naming the ride", "Dawn run" in r.inner_text("#toastText") and "Asha_R" in r.inner_text("#toastText"))
+        r.click("#toastJoin"); r.wait_for_selector("#ride:not(.hidden)")
+        a.wait_for_function("document.querySelectorAll('#riderList li').length === 2")
+        check("invited friend joined with their account name", "ravi_k" in a.inner_text("#riderList"))
+
+        a.click("#inviteClose")
+        a.click("button[data-tab=media]")
+        a.set_input_files("#fileInput", files=[{"name": "ride.png", "mimeType": "image/png", "buffer": png_bytes()}])
+        r.click("button[data-tab=media]")
+        r.wait_for_function("document.querySelectorAll('#gallery .item').length === 1")
+        href = r.get_attribute("#gallery .tile-dl", "href")
+        check("gallery tile has a download link", href and href.endswith("?dl=1"))
+        with r.expect_download() as dl:
+            r.eval_on_selector("#gallery .tile-dl", "e => e.click()")
+        check("download delivers the file", dl.value.suggested_filename.startswith("ridecrew-") and dl.value.suggested_filename.endswith(".png"))
+        r.click("#gallery .item")
+        check("lightbox shows download button and time left", r.get_attribute("#lightDl", "href").endswith("?dl=1") and "left" in r.inner_text("#lightMeta"))
+        r.click("#lightClose")
+
+        a.goto(BASE); a.wait_for_function("!document.getElementById('mediaCard').classList.contains('hidden')")
+        check("home lists my recent uploads", a.eval_on_selector_all("#myMedia .item", "e => e.length") == 1)
+        a.click("#logoutBtn")
+        check("logout returns to guest view", a.is_visible("#loginBtn") and a.is_hidden("#friendsCard") and a.is_visible("#nameField"))
+        check("no uncaught page errors", not errs)
+        if errs: print(errs)
+        a.screenshot(path="/tmp/ride_home2.png")
+        b.close()
+finally:
+    srv.terminate()
+
+print(f"\n{sum(ok for _, ok in results)}/{len(results)} passed")
+sys.exit(0 if all(ok for _, ok in results) else 1)
