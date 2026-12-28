@@ -139,3 +139,5 @@ button.wide { width:100%; margin-bottom:10px; }
 .sum-actions { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
 .sum-actions button { flex:1; min-width:120px; }
 .summary .hint { text-align:center; margin:8px 0 0; }
+
+.leave-btn { padding:0 14px; font-weight:700; font-size:14px; color:#fca5a5; border-color:#7f1d1d; background:#2a1215; }
