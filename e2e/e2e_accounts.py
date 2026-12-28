@@ -122,6 +122,8 @@ try:
         check("plate text shows on the bike", "KA 01 ZZ" in a.inner_html("#charBox"))
         a.screenshot(path="/home/claude/ride_profile.png")
         a.click("#profClose"); a.reload(); a.wait_for_selector("#userChip:not(.hidden)")
+        check("home front page shows my rider card with ride count and next unlock", a.wait_for_function("document.getElementById('meRides').textContent === '1'") and "unlock" in a.inner_text("#meUnlockTxt") and a.eval_on_selector("#meChar", "e => !!e.querySelector('svg')") and a.is_hidden("#guestHero"))
+        a.screenshot(path="/home/claude/ride_front.png")
         a.click("#profileBtn"); a.wait_for_function("document.getElementById('stRides').textContent === '1'")
         a.click("#slotTabs button:has-text('Paint')")
         check("my choices are saved on the account", "Neon lime" in a.inner_text("#itemGrid .item.on") and "KA 01 ZZ" in a.inner_html("#charBox"))
