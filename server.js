@@ -85,9 +85,9 @@ function trackPos(m, p) {
 const thin = (pts, n) => (pts.length <= n ? pts : Array.from({ length: n }, (_, i) => pts[Math.round((i * (pts.length - 1)) / (n - 1))]));
 function riderSummary(m) {
   const t = m.stat;
-  if (!t) return { name: m.name, color: m.color, dist: 0, durationMs: 0, movingMs: 0, topKmh: 0, avgKmh: 0, trail: [] };
+  if (!t) return { uid: m.uid || null, name: m.name, color: m.color, dist: 0, durationMs: 0, movingMs: 0, topKmh: 0, avgKmh: 0, trail: [] };
   return {
-    name: m.name, color: m.color, dist: Math.round(t.dist), durationMs: t.last - t.first, movingMs: Math.round(t.moving * 1000),
+    uid: m.uid || null, name: m.name, color: m.color, dist: Math.round(t.dist), durationMs: t.last - t.first, movingMs: Math.round(t.moving * 1000),
     topKmh: Math.round(t.top * 3.6), avgKmh: t.moving > 0 ? Math.round((t.dist / t.moving) * 3.6) : 0,
     trail: thin(t.trail, 160).map(([a, b]) => [Math.round(a * 1e5) / 1e5, Math.round(b * 1e5) / 1e5]),
   };
@@ -97,10 +97,14 @@ function buildSummary(room) {
   const all = riders.length ? riders : [...room.members.values()].map(riderSummary);
   const starts = [...room.members.values(), ...room.goneRaw].filter((m) => m.stat).map((m) => m.stat.first);
   const ends = [...room.members.values(), ...room.goneRaw].filter((m) => m.stat).map((m) => m.stat.last);
+  all.sort((a, b) => b.dist - a.dist);
+  // keep each logged-in rider's own numbers for their profile; the uid itself is never sent to clients
+  room.statsByUid = {};
+  for (const r of all) if (r.uid && !room.statsByUid[r.uid]) room.statsByUid[r.uid] = { dist: r.dist, topKmh: r.topKmh, durationMs: r.durationMs, avgKmh: r.avgKmh };
   return {
     name: room.name, dest: room.dest, endedAt: Date.now(),
     startedAt: starts.length ? Math.min(...starts) : room.created, finishedAt: ends.length ? Math.max(...ends) : Date.now(),
-    riders: all.sort((a, b) => b.dist - a.dist),
+    riders: all.map(({ uid, ...pub }) => pub),
     media: room.mediaCount || 0,
   };
 }
@@ -108,10 +112,21 @@ function buildSummary(room) {
 // ---------- ride history (kept for logged-in riders who were in the ride) ----------
 function saveRideHistory(room) {
   if (!room.uids.size || !room.summary) return;
-  const s = room.summary;
-  store.saveRide({ id: crypto.randomUUID(), code: room.code, name: s.name, startedAt: s.startedAt, endedAt: s.endedAt, summary: s, userIds: [...room.uids] })
+  const s = room.summary, zero = { dist: 0, topKmh: 0, durationMs: 0, avgKmh: 0 }, memberStats = {};
+  for (const u of room.uids) memberStats[u] = { name: s.name, endedAt: s.endedAt, ...(room.statsByUid && room.statsByUid[u] || zero) };
+  store.saveRide({ id: crypto.randomUUID(), code: room.code, name: s.name, startedAt: s.startedAt, endedAt: s.endedAt, summary: s, userIds: [...room.uids], memberStats })
     .catch((e) => console.error("could not save ride history:", e.message));
 }
+function profileFrom(stats) {
+  const rides = stats.length;
+  let best = null, fastest = null;
+  for (const x of stats) {
+    if (x.dist > 0 && (!best || x.dist > best.distM)) best = { name: x.name, distM: x.dist, endedAt: x.endedAt };
+    if (x.topKmh > 0 && (!fastest || x.topKmh > fastest.kmh)) fastest = { name: x.name, kmh: x.topKmh, endedAt: x.endedAt };
+  }
+  return { rides, best, fastest };
+}
+const ITEMS = require("./public/items.js");
 const rideListItem = (r) => ({
   id: r.id, name: r.name, startedAt: r.startedAt, endedAt: r.endedAt,
   riders: r.summary.riders.map((x) => x.name),
@@ -578,6 +593,18 @@ async function handleAccountApi(req, res, p) {
     else await store.deleteFriendship(f.id);
     notifyUser(other, { t: "friends" });
     return json(res, 200, { ok: true });
+  }
+  if (req.method === "GET" && p === "/api/profile") {
+    const prof = profileFrom(await store.listRideStats(me.id));
+    return json(res, 200, { user: publicUser(me), ...prof, look: ITEMS.withDefaults(me.look), unlockedCount: Math.min(prof.rides, ITEMS.UNLOCKS.length) });
+  }
+  if (req.method === "POST" && p === "/api/profile/look") {
+    const body = await readJson(req);
+    const { rides } = profileFrom(await store.listRideStats(me.id));
+    const v = ITEMS.validateLook(body.look, rides);
+    if (v.error) return json(res, 400, { error: v.error });
+    await store.setLook(me.id, v.look);
+    return json(res, 200, { look: v.look });
   }
   if (req.method === "GET" && p === "/api/rides") {
     const rides = await store.listRides(me.id);

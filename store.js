@@ -15,7 +15,9 @@
  *   putMedia(meta, buffer)                     meta: {id, room, uploader, uploaderName, kind, mime, ext}
  *   listMedia({room} | {uploader}) -> [meta]   only items younger than the TTL
  *   openMedia(meta, rangeHeader) -> {status, headers, body}   body is a Buffer or a Readable
- *   saveRide({id, code, name, startedAt, endedAt, summary, userIds}) -> void   (ride history, kept for good)
+ *   saveRide({id, code, name, startedAt, endedAt, summary, userIds, memberStats}) -> void   memberStats: {userId: {name, endedAt, dist, topKmh, durationMs, avgKmh}}
+ *   listRideStats(userId) -> [stat]   one entry per ride the user took part in ({} for rides saved without stats)
+ *   setLook(userId, look)             the rider's customised character   (ride history, kept for good)
  *   listRides(userId) -> [ride]   newest first, at most 100;  getRide(id, userId) -> ride | null (null if not a member)
  *   sweepMedia() -> number deleted             removes items older than the TTL
  */
@@ -88,6 +90,8 @@ function localStore({ dataDir, uploadDir }) {
       }
       return { status: 200, headers: { ...headers, "Content-Length": st.size }, body: fs.createReadStream(f) };
     },
+    async listRideStats(userId) { return db.rides.filter((r) => r.userIds.includes(userId)).map((r) => (r.memberStats && r.memberStats[userId]) || {}); },
+    async setLook(userId, look) { const u = db.users.find((x) => x.id === userId); if (u) { u.look = look; save(); } },
     async saveRide(r) { db.rides.push({ ...r, createdAt: Date.now() }); save(); },
     async listRides(userId) {
       return db.rides.filter((r) => r.userIds.includes(userId)).sort((a, b) => b.endedAt - a.endedAt).slice(0, 100);
@@ -122,7 +126,7 @@ function supabaseStore({ url, key, bucket = "ride-media" }) {
     if (!res.ok) { const e = new Error(`Supabase ${method} ${table}: ${res.status} ${text.slice(0, 200)}`); e.status = res.status; e.code = data && data.code; throw e; }
     return data;
   }
-  const user = (r) => (r ? { id: r.id, username: r.username, displayName: r.display_name, salt: r.pw_salt, hash: r.pw_hash } : null);
+  const user = (r) => (r ? { id: r.id, username: r.username, displayName: r.display_name, salt: r.pw_salt, hash: r.pw_hash, look: r.look || null } : null);
   const friend = (r) => (r ? { id: r.id, requester: r.requester, addressee: r.addressee, status: r.status } : null);
   const media = (r) => ({ id: r.id, room: r.room, uploader: r.uploader, uploaderName: r.uploader_name, kind: r.kind, mime: r.mime, ext: r.ext, size: r.size, createdAt: Date.parse(r.created_at) });
   const ride = (r) => ({ id: r.id, code: r.code, name: r.name, startedAt: Date.parse(r.started_at), endedAt: Date.parse(r.ended_at), summary: r.summary });
@@ -183,8 +187,13 @@ function supabaseStore({ url, key, bucket = "ride-media" }) {
     },
     async saveRide(r) {
       await rest("POST", "rides", "", { id: r.id, code: r.code, name: r.name, started_at: iso(r.startedAt), ended_at: iso(r.endedAt), summary: r.summary });
-      await rest("POST", "ride_members", "", r.userIds.map((u) => ({ ride_id: r.id, user_id: u })));
+      await rest("POST", "ride_members", "", r.userIds.map((u) => ({ ride_id: r.id, user_id: u, stat: (r.memberStats && r.memberStats[u]) || null })));
     },
+    async listRideStats(userId) {
+      const rows = await rest("GET", "ride_members", `user_id=eq.${enc(userId)}&select=stat&limit=5000`);
+      return rows.map((x) => x.stat || {});
+    },
+    async setLook(userId, look) { await rest("PATCH", "users", `id=eq.${enc(userId)}`, { look }); },
     async listRides(userId) {
       const mem = await rest("GET", "ride_members", `user_id=eq.${enc(userId)}&select=ride_id&order=created_at.desc&limit=100`);
       if (!mem.length) return [];

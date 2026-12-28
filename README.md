@@ -11,6 +11,7 @@ A live app for riding groups. Create a ride, share the code, and everyone sees e
 - **Group voice call**: tap join and everyone in the call hears each other (WebRTC)
 - **Ride cards**: tap 🏁 to finish the ride and every rider gets a shareable 1080x1920 image of their own ride (route, distance, time, top and average speed), plus one for the whole group with a leaderboard. Download or share them
 - **Ride history**: when a ride is finished, it is saved for every rider who was logged in. **My rides** on the home screen lists each one (name, date, who rode, distance); tap one to reopen its group and per-rider route cards. Photos and videos are not part of history, they are deleted after 24 hours. Guests (not logged in) have no history. With Supabase it is kept permanently; on the free Render disk it is lost on restart
+- **Profile and character** (logged-in riders): 👤 Profile shows rides finished, best ride (longest distance) and fastest top speed, plus a rider you can customise: bike, paint, helmet, jacket and number plate (with your own plate text). Each slot starts with 5 items; every ride you finish unlocks one more item (16 in total, in a fixed order). Stats come from GPS fixes and only count rides finished with 🏁 while logged in
 - **Accounts and friends** (optional): sign up with a username, add friends, and invite them to a ride with one tap
 - **Download** any shared photo or video; uploads are **deleted automatically 24 hours** after they were shared
 - Installable on a phone home screen (PWA); no accounts, no app store
