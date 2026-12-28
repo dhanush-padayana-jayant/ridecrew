@@ -716,7 +716,7 @@
     $("userChip").classList.toggle("hidden", !on); $("loginBtn").classList.toggle("hidden", on);
     $("friendsCard").classList.toggle("hidden", !on); $("nameField").classList.toggle("hidden", on);
     $("inviteBtn").classList.toggle("hidden", !on);
-    if (on) { $("userName").textContent = user.displayName; S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); loadHistory(); }
+    if (on) { $("userName").textContent = user.displayName; S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); loadHistory(); checkUnlocks(); }
     else { $("mediaCard").classList.add("hidden"); $("historyCard").classList.add("hidden"); if (S.userWs) { S.userWs.close(); S.userWs = null; } }
   }
   function logout(expired) {
@@ -813,6 +813,69 @@
     } catch (e) { $("friendMsg").textContent = e.message; }
   };
   $("friendName").addEventListener("keydown", (e) => { if (e.key === "Enter") $("friendAdd").click(); });
+
+  // ---------- profile and character ----------
+  const RC = window.RC_ITEMS;
+  let prof = null, profSlot = "bike", look = null;
+  const swatch = (slot, it) => {
+    const p = it.p; if (slot === "bike") return null;
+    const c = slot === "plate" ? p.bg : p.c; if (!c) return null;
+    const s = el("span", "sw"); s.style.background = p.c2 ? `linear-gradient(135deg, ${p.c2}, ${p.c})` : c; return s;
+  };
+  function drawChar() { $("charBox").innerHTML = RC.riderSvg(look); }
+  function renderProfile() {
+    if (!prof) return;
+    $("profName").textContent = prof.user.displayName;
+    $("stRides").textContent = String(prof.rides);
+    $("stBest").textContent = prof.best ? kmTxt(prof.best.distM) : "–"; $("stBestSub").textContent = prof.best ? prof.best.name : "longest distance";
+    $("stFast").textContent = prof.fastest ? `${prof.fastest.kmh} km/h` : "–"; $("stFastSub").textContent = prof.fastest ? prof.fastest.name : "top speed";
+    const tabs = $("slotTabs"); tabs.textContent = "";
+    for (const s of RC.SLOTS) { const b = el("button", s.id === profSlot ? "active" : "", `${s.icon} ${s.label}`); b.onclick = () => { profSlot = s.id; renderProfile(); }; tabs.append(b); }
+    const grid = $("itemGrid"); grid.textContent = "";
+    for (const it of RC.ITEMS[profSlot]) {
+      const need = RC.unlockRide(profSlot, it.id); if (need < 0) continue;
+      const open = need <= prof.rides, on = look[profSlot] === it.id;
+      const b = el("button", "item" + (on ? " on" : "") + (open ? "" : " locked"));
+      const nm = el("div", "nm"); const sw = swatch(profSlot, it); if (sw) nm.append(sw); nm.append(document.createTextNode(it.name));
+      b.append(nm, el("div", "st", on ? "Equipped" : open ? (need ? `Unlocked by ride ${need}` : "Starter") : `🔒 Finish ride ${need} to unlock`));
+      if (open) b.onclick = () => equip(profSlot, it.id); else b.onclick = () => ($("profMsg").textContent = `Finish ${need - prof.rides} more ride${need - prof.rides === 1 ? "" : "s"} to unlock ${it.name}.`);
+      grid.append(b);
+    }
+    $("plateField").classList.toggle("hidden", profSlot !== "plate");
+    if (document.activeElement !== $("plateText")) $("plateText").value = look.plateText || "";
+    drawChar();
+  }
+  async function saveLook() {
+    try { const d = await apiFetch("/api/profile/look", { method: "POST", body: JSON.stringify({ look }) }); look = d.look; $("profMsg").textContent = ""; drawChar(); }
+    catch (e) { $("profMsg").textContent = e.message; }
+  }
+  function equip(slot, id) { look = { ...look, [slot]: id }; $("profMsg").textContent = ""; renderProfile(); saveLook(); }
+  let plateTimer = null;
+  $("plateText").addEventListener("input", () => {
+    look = { ...look, plateText: RC.cleanPlate($("plateText").value) || RC.DEFAULT_LOOK.plateText }; drawChar();
+    clearTimeout(plateTimer); plateTimer = setTimeout(saveLook, 700);
+  });
+  async function openProfile() {
+    $("profile").classList.remove("hidden"); $("profMsg").textContent = "";
+    try { prof = await apiFetch("/api/profile"); look = RC.withDefaults(prof.look); renderProfile(); markSeen(prof.rides); }
+    catch (e) { $("profMsg").textContent = e.message; }
+  }
+  $("profileBtn").onclick = openProfile;
+  $("profClose").onclick = () => $("profile").classList.add("hidden");
+  const seenKey = () => "rc_seen_rides_" + (S.user ? S.user.id : "");
+  const markSeen = (n) => store.set(seenKey(), String(n));
+  async function checkUnlocks() { // tell the rider when a finished ride unlocked something
+    try {
+      const d = await apiFetch("/api/profile"), seen = store.get(seenKey());
+      if (seen === null || seen === "" || seen === undefined) { markSeen(d.rides); return; }
+      const before = Math.min(Number(seen) || 0, RC.UNLOCKS.length), now = Math.min(d.rides, RC.UNLOCKS.length);
+      if (now > before) {
+        const names = RC.UNLOCKS.slice(before, now).map(([s, id]) => RC.find(s, id).name);
+        toast(`🎉 New item unlocked: ${names.join(", ")}. Open 👤 Profile to wear it.`);
+        markSeen(d.rides);
+      }
+    } catch { /* ignore */ }
+  }
 
   // ---------- ride history ----------
   const rideDate = (ms) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
