@@ -273,3 +273,52 @@ test("media: download header, my-media list, and 24h expiry (shortened to 1.5 s 
   assert.strictEqual(fs.readdirSync(path.join(process.env.UPLOAD_DIR, code)).length, 0, "file removed from disk");
   r.ws.close(); late.ws.close();
 });
+
+test("trackPos: distance, speed, ignored glitches and trail", () => {
+  const { trackPos, riderSummary } = require("../server.js");
+  const m = { name: "Asha", color: "#f00" };
+  const T = 1_700_000_000_000;
+  // ~110 m every 10 s due north = 11 m/s (~40 km/h)
+  const fix = (i, extra = {}) => ({ lat: 12.9 + i * 0.001, lng: 77.5, ts: T + i * 10000, speed: 11, acc: 5, ...extra });
+  for (let i = 0; i <= 10; i++) trackPos(m, fix(i));
+  trackPos(m, { lat: 13.5, lng: 77.5, ts: T + 105000, speed: 11, acc: 500 });          // poor accuracy
+  trackPos(m, { lat: 45, lng: 10, ts: T + 106000, speed: 11, acc: 5 });                // teleport
+  trackPos(m, { lat: 12.91003, lng: 77.5, ts: T + 107000, speed: 0, acc: 5 });          // 3 m of jitter
+  const s = riderSummary(m);
+  assert.ok(s.dist > 1080 && s.dist < 1140, "distance ~1.11 km, got " + s.dist);
+  assert.strictEqual(s.topKmh, 40);
+  assert.strictEqual(s.durationMs, 100000);
+  assert.ok(s.avgKmh >= 39 && s.avgKmh <= 41);
+  assert.ok(s.trail.length >= 5 && s.trail.every(([lat]) => lat < 13));
+  assert.deepStrictEqual(riderSummary({ name: "Idle", color: "#0f0" }).trail, []);
+});
+
+test("finishing a ride broadcasts per-rider and group stats, freezes them, and late joiners get them", async () => {
+  const { trackPos } = require("../server.js");
+  const code = (await jpost("/api/rooms", { name: "Coast run" })).data.code;
+  const a = await rider(code, "Asha", "cid-fin-a"), b = await rider(code, "Ravi", "cid-fin-b");
+  const T = Date.now() - 600000;
+  const room = rooms.get(code);
+  const ma = room.members.get("cid-fin-a");
+  for (let i = 0; i <= 10; i++) trackPos(ma, { lat: 12.9 + i * 0.001, lng: 77.5, ts: T + i * 10000, speed: 11, acc: 5 });
+  // a rider who leaves before the end is still counted
+  const c = await rider(code, "Chai", "cid-fin-c");
+  const mc = room.members.get("cid-fin-c");
+  for (let i = 0; i <= 3; i++) trackPos(mc, { lat: 12.9 + i * 0.001, lng: 77.5, ts: T + i * 10000, speed: 8, acc: 5 });
+  c.send({ t: "leave" });
+  await new Promise((r) => setTimeout(r, 150));
+
+  b.send({ t: "finish" });
+  const s = (await a.next("ended")).summary;
+  assert.strictEqual(s.name, "Coast run");
+  assert.deepStrictEqual(s.riders.map((r) => r.name), ["Asha", "Chai"], "sorted by distance; Ravi never rode; Chai who left is kept");
+  assert.ok(s.riders[0].dist > 1000);
+  assert.ok(s.finishedAt >= s.startedAt);
+  // frozen: more positions change nothing
+  a.send({ t: "pos", lat: 12.95, lng: 77.5, speed: 20, acc: 5 }); await new Promise((r) => setTimeout(r, 100));
+  const late = await rider(code, "Late", "cid-fin-late");
+  assert.strictEqual(late.state.summary.riders[0].dist, s.riders[0].dist);
+  late.send({ t: "finish" }); await new Promise((r) => setTimeout(r, 100));
+  assert.strictEqual(rooms.get(code).summary.endedAt, s.endedAt, "a second finish does not rebuild it");
+  for (const x of [a, b, late]) x.ws.close();
+});
