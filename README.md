@@ -9,6 +9,7 @@ A live app for riding groups. Create a ride, share the code, and everyone sees e
 - **Now playing**: riders post what they are listening to (typed by hand, see limits)
 - **Photos and videos** shared into the ride's gallery
 - **Group voice call**: tap join and everyone in the call hears each other (WebRTC)
+- **Ride cards**: tap 🏁 to finish the ride and every rider gets a shareable 1080x1920 image of their own ride (route, distance, time, top and average speed), plus one for the whole group with a leaderboard. Download or share them
 - **Accounts and friends** (optional): sign up with a username, add friends, and invite them to a ride with one tap
 - **Download** any shared photo or video; uploads are **deleted automatically 24 hours** after they were shared
 - Installable on a phone home screen (PWA); no accounts, no app store
@@ -51,6 +52,8 @@ On a phone, GPS and the microphone only work over **HTTPS** (or localhost), so f
 A Dockerfile is included for other hosts. It has not been built or run by the author.
 
 ## Honest limitations
+
+- Ride cards draw your recorded GPS track on a plain grid, not on real map tiles. Distance and speeds come from phone GPS fixes (poor-accuracy points and impossible jumps are ignored), so they are estimates. Positions are only recorded while the app is open in the foreground.
 
 - **The Supabase connection was tested only against a stand-in fake of its API**, not the real service, so expect to fix small things on first use.
 - Accounts are username and password only (no email), so a forgotten password cannot be recovered. Passwords are hashed with scrypt; sessions last 30 days. This is a small hobby-grade login, not a hardened identity system.

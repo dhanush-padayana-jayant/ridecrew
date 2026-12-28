@@ -58,6 +58,53 @@ const validDest = (d) =>
   d && isNum(d.lat, -90, 90) && isNum(d.lng, -180, 180)
     ? { lat: d.lat, lng: d.lng, label: clean(d.label, 120) } : null;
 
+// ---------- ride statistics (for the end-of-ride cards) ----------
+function distM(a, b) {
+  const R = 6371000, rad = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(x));
+}
+/** Folds one GPS fix into a rider's running stats. Ignores poor fixes, GPS jitter and impossible jumps. */
+function trackPos(m, p) {
+  if (p.acc != null && p.acc > 100) return;
+  const t = m.stat || (m.stat = { dist: 0, first: p.ts, last: p.ts, moving: 0, top: 0, trail: [], lastPt: null, lastTrail: null });
+  if (typeof p.speed === "number") t.top = Math.max(t.top, Math.min(p.speed, 70));
+  if (!t.lastPt) { t.lastPt = p; t.lastTrail = p; t.trail.push([p.lat, p.lng]); t.first = p.ts; t.last = p.ts; return; }
+  const d = distM(t.lastPt, p), dt = (p.ts - t.lastPt.ts) / 1000;
+  if (d < 5 || dt <= 0) return;                 // standing still: keep the old anchor so slow creep still adds up
+  if (d / dt > 70) return;                      // faster than 250 km/h: a GPS glitch
+  t.dist += d; t.last = p.ts; t.lastPt = p;
+  if (d / dt > 1) t.moving += dt;
+  if (typeof p.speed !== "number") t.top = Math.max(t.top, Math.min(d / dt, 70));
+  if (distM(t.lastTrail, p) >= 25) {
+    t.trail.push([p.lat, p.lng]); t.lastTrail = p;
+    if (t.trail.length > 3000) t.trail = t.trail.filter((_, i) => i % 2 === 0);
+  }
+}
+const thin = (pts, n) => (pts.length <= n ? pts : Array.from({ length: n }, (_, i) => pts[Math.round((i * (pts.length - 1)) / (n - 1))]));
+function riderSummary(m) {
+  const t = m.stat;
+  if (!t) return { name: m.name, color: m.color, dist: 0, durationMs: 0, movingMs: 0, topKmh: 0, avgKmh: 0, trail: [] };
+  return {
+    name: m.name, color: m.color, dist: Math.round(t.dist), durationMs: t.last - t.first, movingMs: Math.round(t.moving * 1000),
+    topKmh: Math.round(t.top * 3.6), avgKmh: t.moving > 0 ? Math.round((t.dist / t.moving) * 3.6) : 0,
+    trail: thin(t.trail, 160).map(([a, b]) => [Math.round(a * 1e5) / 1e5, Math.round(b * 1e5) / 1e5]),
+  };
+}
+function buildSummary(room) {
+  const riders = [...room.gone, ...[...room.members.values()].map(riderSummary)].filter((r) => r.trail.length || r.dist);
+  const all = riders.length ? riders : [...room.members.values()].map(riderSummary);
+  const starts = [...room.members.values(), ...room.goneRaw].filter((m) => m.stat).map((m) => m.stat.first);
+  const ends = [...room.members.values(), ...room.goneRaw].filter((m) => m.stat).map((m) => m.stat.last);
+  return {
+    name: room.name, dest: room.dest, endedAt: Date.now(),
+    startedAt: starts.length ? Math.min(...starts) : room.created, finishedAt: ends.length ? Math.max(...ends) : Date.now(),
+    riders: all.sort((a, b) => b.dist - a.dist),
+    media: room.mediaCount || 0,
+  };
+}
+
 // ---------- accounts ----------
 const b64 = (b) => Buffer.from(b).toString("base64url");
 function signToken(uid) {
@@ -99,7 +146,7 @@ function createRoom(name, dest) {
   const code = newCode();
   const room = {
     code, name: clean(name, 40) || "Ride", dest: validDest(dest), created: Date.now(),
-    lastActive: Date.now(), members: new Map(), call: new Set(),
+    lastActive: Date.now(), members: new Map(), call: new Set(), gone: [], goneRaw: [], summary: null, mediaCount: 0,
   };
   rooms.set(code, room);
   return room;
@@ -284,7 +331,7 @@ function handleSocket(socket) {
         send(socket, {
           t: "state", you: m.pid, room: publicRoom(r),
           members: [...r.members.values()].map(publicMember),
-          media: items.map((x) => mediaItem(x, r.code)), call: [...r.call],
+          media: items.map((x) => mediaItem(x, r.code)), call: [...r.call], summary: r.summary,
         });
         broadcast(r, { t: "member", member: publicMember(m) }, m.pid);
       });
@@ -302,7 +349,16 @@ function handleSocket(socket) {
           speed: isNum(msg.speed, 0, 200) ? msg.speed : null,
           acc: isNum(msg.acc, 0, 100000) ? msg.acc : null,
         };
+        if (room.summary) break;                 // the ride is over: stats are frozen
+        trackPos(me, me.pos);
         broadcast(room, { t: "pos", id: me.pid, pos: me.pos }, me.pid);
+        break;
+      case "finish":
+        if (!room.summary) {
+          room.summary = buildSummary(room);
+          for (const m of room.members.values()) m.pos = null;
+          broadcast(room, { t: "ended", summary: room.summary });
+        }
         break;
       case "song":
         me.song = clean(msg.text, 80);
@@ -333,6 +389,7 @@ function handleSocket(socket) {
         break;
       }
       case "leave":
+        if (me.stat && !room.summary) { room.gone.push(riderSummary(me)); room.goneRaw.push({ stat: me.stat }); }
         room.members.delete(me.cid);
         removeFromCall(room, me.pid);
         broadcast(room, { t: "left", id: me.pid });
@@ -413,7 +470,7 @@ async function handleUpload(req, res, room) {
   try {
     const row = await store.putMedia({ id, room: room.code, uploader, uploaderName: member.name, kind: info[1], mime: ctype, ext: info[0] }, Buffer.concat(parts));
     const item = mediaItem({ ...row, byPid: member.pid }, room.code);
-    room.lastActive = Date.now();
+    room.lastActive = Date.now(); room.mediaCount++;
     broadcast(room, { t: "media", item });
     json(res, 201, item);
   } catch (e) {
@@ -574,4 +631,4 @@ if (require.main === module) {
   sweep();
   server.listen(PORT, () => console.log(`RideCrew running on http://localhost:${PORT}`));
 }
-module.exports = { server, rooms, LIMITS, store };
+module.exports = { server, rooms, LIMITS, store, trackPos, riderSummary };
