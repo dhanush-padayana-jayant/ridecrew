@@ -13,6 +13,13 @@ def png_bytes():
     raw = b"".join(b"\x00" + bytes([255, 100, 0]) * 8 for _ in range(8))
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
+OSRM_MOCK = {"code": "Ok", "routes": [{"distance": 52000, "duration": 4200, "geometry": {"type": "LineString", "coordinates": [[77.59, 12.97], [77.60, 13.10], [77.65, 13.25], [77.68, 13.37]]},
+  "legs": [{"steps": [
+    {"distance": 15000, "duration": 1200, "name": "Ring Road", "maneuver": {"type": "depart", "location": [77.59, 12.97]}},
+    {"distance": 25000, "duration": 2000, "name": "NH 44", "maneuver": {"type": "turn", "modifier": "right", "location": [77.60, 13.10]}},
+    {"distance": 12000, "duration": 1000, "name": "Hill Road", "maneuver": {"type": "turn", "modifier": "left", "location": [77.65, 13.25]}},
+    {"distance": 0, "duration": 0, "name": "", "maneuver": {"type": "arrive", "location": [77.68, 13.37]}}]}]}]}
+
 def setup(ctx):
     def route(r):
         u = r.request.url
@@ -21,6 +28,8 @@ def setup(ctx):
         elif "nominatim" in u:
             r.fulfill(json=[{"display_name": "Nandi Hills, Karnataka, India", "lat": "13.37", "lon": "77.68"}],
                       headers={"Access-Control-Allow-Origin": "*"})
+        elif "router.project-osrm.org" in u:
+            r.fulfill(json=OSRM_MOCK, headers={"Access-Control-Allow-Origin": "*"})
         else: r.continue_()
     ctx.route("**/*", route)
 
@@ -63,10 +72,25 @@ try:
         r.wait_for_function("document.getElementById('riderList').textContent.includes('to go')")
         check("distance to destination shown", "km" in r.inner_text("#riderList"))
 
+        a.wait_for_function("!document.getElementById('navBar').classList.contains('hidden')")
+        check("route summary shows time and distance", "min" in a.inner_text("#navEta") and "km" in a.inner_text("#navEta"))
+        check("route line drawn on map", a.evaluate("window.__routePts") == 4)
+        a.click("#navStart")
+        a.wait_for_function("document.getElementById('navText').textContent.includes('NH 44')")
+        check("navigation banner shows next turn", "right" in a.inner_text("#navText").lower() and "km" in a.inner_text("#navDist"))
+        check("riders still live during navigation", a.evaluate("document.querySelectorAll('.stub-marker').length") >= 2)
+        a.click("#fitBtn"); a.click("#navStop")
+        check("exit navigation hides banner", a.evaluate("document.getElementById('navBanner').classList.contains('hidden')"))
+
         r.fill("#songInput", "Test song - Test artist"); r.click("#songBtn")
         a.wait_for_function("document.getElementById('riderList').textContent.includes('Test song')")
         check("now-playing syncs", True)
 
+        r.reload(); r.wait_for_selector("#ride:not(.hidden)")
+        r.wait_for_function("document.querySelectorAll('#riderList li').length === 2")
+        check("reloading the app puts the rider straight back in the ride", r.inner_text("#rideCode") == code)
+        a.wait_for_function("document.querySelectorAll('#riderList li.offline').length === 0")
+        check("same rider identity kept (still 2 riders, not 3)", a.eval_on_selector_all("#riderList li", "e => e.length") == 2)
         r.click("button[data-tab=media]")
         r.set_input_files("#fileInput", files=[{"name": "ride.png", "mimeType": "image/png", "buffer": png_bytes()}])
         a.click("button[data-tab=media]")
@@ -88,6 +112,26 @@ try:
         r.click("#callBtn")
         a.wait_for_function("document.querySelectorAll('#callList li').length === 1")
         check("leaving the call updates the roster", True)
+
+        # ride a short stretch (~65 m every 2.3 s) so the server records a track, then finish the ride
+        for i in range(1, 7):
+            c1.set_geolocation({"latitude": 12.97 + i * 0.0006, "longitude": 77.59}); time.sleep(2.3)
+        a.once("dialog", lambda d: d.accept()); a.click("#finishBtn")
+        for pg in (a, r): pg.wait_for_selector("#summary:not(.hidden)")
+        check("ride cards appear for every rider when the ride is finished", True)
+        chips = a.eval_on_selector_all("#sumChips button", "els => els.map(e => e.textContent)")
+        check("group card plus one card per rider", chips[0].endswith("Group") and any("Asha" in c for c in chips) and any("Ravi" in c for c in chips))
+        a.click("#sumChips button >> nth=0")
+        with a.expect_download() as d1: a.click("#sumDl")
+        gp = "/tmp/ride_group_card.png"; d1.value.save_as(gp)
+        check("group card downloads as a 1080x1920 PNG", d1.value.suggested_filename == "ridecrew-group.png" and open(gp, "rb").read(24)[16:24] == struct.pack(">II", 1080, 1920))
+        a.click("#sumChips button:has-text('Asha') >> nth=0")
+        with a.expect_download() as d2: a.click("#sumDl")
+        d2.value.save_as("/tmp/ride_rider_card.png")
+        check("rider card downloads separately", d2.value.suggested_filename == "ridecrew-Asha_R.png".replace("Asha_R", "Asha"))
+        a.screenshot(path="/tmp/ride_summary.png")
+        r.reload(); r.wait_for_selector("#summary:not(.hidden)")
+        check("reopening the app after the ride still shows the cards", True)
 
         c2.close()
         a.wait_for_function("document.getElementById('riderList').textContent.includes('Offline')", timeout=10000)
