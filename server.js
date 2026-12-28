@@ -4,16 +4,21 @@
  *  - HTTP: static files, room API, media upload/download (with Range support for video)
  *  - WebSocket (RFC 6455, implemented below): live positions, destination, now-playing,
  *    and signalling for WebRTC group voice calls
- * State is in memory. Uploads live on disk under ./uploads and are deleted with the room.
+ * Rides are in memory. Accounts, friends and shared photos/videos go through store.js
+ * (local files by default, Supabase when configured). Shared media is deleted 24 hours after upload.
  */
 const http = require("http");
 const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
+const { createStore, MEDIA_TTL_MS } = require("./store");
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+const store = createStore({ dataDir: DATA_DIR, uploadDir: UPLOAD_DIR });
 const LIMITS = {
   rooms: 300, members: 12, mediaPerRoom: 60, uploadBytes: 40 * 1024 * 1024,
   wsPayload: 64 * 1024, msgsPerSec: 25, roomIdleMs: 12 * 3600 * 1000,
@@ -53,12 +58,48 @@ const validDest = (d) =>
   d && isNum(d.lat, -90, 90) && isNum(d.lng, -180, 180)
     ? { lat: d.lat, lng: d.lng, label: clean(d.label, 120) } : null;
 
+// ---------- accounts ----------
+const b64 = (b) => Buffer.from(b).toString("base64url");
+function signToken(uid) {
+  const body = b64(JSON.stringify({ u: uid, e: Date.now() + 30 * 24 * 3600 * 1000 }));
+  return body + "." + crypto.createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+}
+function verifyToken(tok) {
+  if (typeof tok !== "string") return null;
+  const [body, sig] = tok.split(".");
+  if (!body || !sig) return null;
+  const good = crypto.createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
+  if (sig.length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
+  try { const p = JSON.parse(Buffer.from(body, "base64url").toString()); return p.e > Date.now() ? p.u : null; } catch { return null; }
+}
+const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 64).toString("hex");
+const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.displayName });
+const bearer = (req) => (/^Bearer (.+)$/.exec(req.headers.authorization || "") || [])[1];
+async function authedUser(req) {
+  const uid = verifyToken(bearer(req));
+  return uid ? store.getUserById(uid) : null;
+}
+const attempts = new Map(); // ip -> [timestamps] for signup/login throttling
+function throttled(req) {
+  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
+  const now = Date.now(), list = (attempts.get(ip) || []).filter((t) => now - t < 60000);
+  list.push(now); attempts.set(ip, list);
+  return list.length > 12;
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of attempts) if (!v.some((t) => now - t < 60000)) attempts.delete(k); }, 60000).unref();
+
+/** uid -> Set of sockets, for friend invites and friend-list refreshes */
+const userSockets = new Map();
+function notifyUser(uid, obj) {
+  for (const ws of userSockets.get(uid) || []) send(ws, obj);
+}
+
 function createRoom(name, dest) {
   if (rooms.size >= LIMITS.rooms) return null;
   const code = newCode();
   const room = {
     code, name: clean(name, 40) || "Ride", dest: validDest(dest), created: Date.now(),
-    lastActive: Date.now(), members: new Map(), media: [], call: new Set(),
+    lastActive: Date.now(), members: new Map(), call: new Set(),
   };
   rooms.set(code, room);
   return room;
@@ -86,7 +127,6 @@ function removeFromCall(room, pid) {
 function dropRoom(room) {
   rooms.delete(room.code);
   for (const m of room.members.values()) if (m.ws) m.ws.end();
-  fs.rm(path.join(UPLOAD_DIR, room.code), { recursive: true, force: true }, () => {});
 }
 
 setInterval(() => {
@@ -102,6 +142,10 @@ setInterval(() => {
     if (!anyone && now - room.lastActive > LIMITS.roomIdleMs) dropRoom(room);
   }
 }, 60 * 1000).unref();
+
+// shared photos and videos expire MEDIA_TTL_MS (24 h) after upload
+const sweep = () => store.sweepMedia().catch((e) => console.error("media sweep failed:", e.message));
+setInterval(sweep, 10 * 60 * 1000).unref();
 
 // ---------- WebSocket (RFC 6455, minimal) ----------
 function acceptUpgrade(req, socket) {
@@ -172,9 +216,16 @@ function frameReader(socket, onMessage) {
   });
 }
 
+const mediaItem = (m, room) => ({
+  id: m.id, by: m.byPid || null, byName: m.uploaderName, kind: m.kind, ts: m.createdAt,
+  url: `/media/${room}/${m.id}.${m.ext}`, expires: m.createdAt + MEDIA_TTL_MS,
+});
+
 function handleSocket(socket) {
   let room = null;
   let me = null;
+  let uid = null;
+  let joining = false;
   let tokens = LIMITS.msgsPerSec;
   const refill = setInterval(() => { tokens = LIMITS.msgsPerSec; }, 1000);
   const pinger = setInterval(() => {
@@ -187,8 +238,29 @@ function handleSocket(socket) {
     try { msg = JSON.parse(text); } catch { return; }
     if (!msg || typeof msg.t !== "string") return;
 
+    if (msg.t === "auth") {
+      const u = verifyToken(msg.token);
+      if (!u || uid) return;
+      uid = u;
+      if (!userSockets.has(uid)) userSockets.set(uid, new Set());
+      userSockets.get(uid).add(socket);
+      return;
+    }
+    if (msg.t === "invite") {
+      if (!uid) return;
+      const r = rooms.get(clean(msg.room, 8).toUpperCase());
+      const to = clean(msg.to, 64);
+      if (!r || !to) return;
+      Promise.all([store.getFriendship(uid, to), store.getUserById(uid)]).then(([f, from]) => {
+        if (f && f.status === "accepted" && from) {
+          notifyUser(to, { t: "invited", from: from.displayName, room: r.code, roomName: r.name });
+          send(socket, { t: "invite-sent", to });
+        }
+      }).catch(() => {});
+      return;
+    }
     if (msg.t === "join") {
-      if (me) return;
+      if (me || joining) return;
       const r = rooms.get(clean(msg.room, 8).toUpperCase());
       const cid = clean(msg.cid, 64);
       const name = clean(msg.name, 24);
@@ -204,13 +276,18 @@ function handleSocket(socket) {
         if (m.ws && m.ws !== socket) m.ws.end(); // newer connection replaces the old one
       }
       m.ws = socket; m.lastSeen = Date.now();
-      room = r; me = m; r.lastActive = Date.now();
-      send(socket, {
-        t: "state", you: m.pid, room: publicRoom(r),
-        members: [...r.members.values()].map(publicMember),
-        media: r.media, call: [...r.call],
+      const tokenUid = verifyToken(msg.token);
+      if (tokenUid) m.uid = tokenUid;
+      room = r; me = m; r.lastActive = Date.now(); joining = true;
+      store.listMedia({ room: r.code }).catch(() => []).then((items) => {
+        joining = false;
+        send(socket, {
+          t: "state", you: m.pid, room: publicRoom(r),
+          members: [...r.members.values()].map(publicMember),
+          media: items.map((x) => mediaItem(x, r.code)), call: [...r.call],
+        });
+        broadcast(r, { t: "member", member: publicMember(m) }, m.pid);
       });
-      broadcast(r, { t: "member", member: publicMember(m) }, m.pid);
       return;
     }
     if (!room || !me) return;
@@ -267,6 +344,7 @@ function handleSocket(socket) {
 
   const close = () => {
     clearInterval(refill); clearInterval(pinger);
+    if (uid && userSockets.has(uid)) { userSockets.get(uid).delete(socket); if (!userSockets.get(uid).size) userSockets.delete(uid); }
     if (room && me && me.ws === socket) {
       me.ws = null; me.lastSeen = Date.now();
       removeFromCall(room, me.pid);
@@ -311,40 +389,129 @@ function serveFile(req, res, file, { cacheSeconds = 0 } = {}) {
   });
 }
 
-function handleUpload(req, res, room) {
+async function handleUpload(req, res, room) {
   const cid = clean(req.headers["x-client-id"], 64);
   const member = room.members.get(cid);
   if (!member) return json(res, 403, { error: "Join the room first" });
   const ctype = (req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
   const info = MEDIA_TYPES[ctype];
   if (!info) return json(res, 415, { error: "Only JPG, PNG, WebP, GIF, HEIC, MP4, WebM or MOV files" });
-  if (room.media.length >= LIMITS.mediaPerRoom) return json(res, 409, { error: "Room media limit reached" });
   const declared = Number(req.headers["content-length"] || 0);
   if (declared > LIMITS.uploadBytes) return json(res, 413, { error: "File too large (max 40 MB)" });
+  const existing = await store.listMedia({ room: room.code });
+  if (existing.length >= LIMITS.mediaPerRoom) return json(res, 409, { error: "Room media limit reached" });
 
-  const dir = path.join(UPLOAD_DIR, room.code);
-  fs.mkdirSync(dir, { recursive: true });
-  const id = crypto.randomBytes(8).toString("hex");
-  const file = `${id}.${info[0]}`;
-  const out = fs.createWriteStream(path.join(dir, file));
-  let size = 0, aborted = false;
-  req.on("data", (c) => {
-    size += c.length;
-    if (size > LIMITS.uploadBytes && !aborted) {
-      aborted = true; out.destroy(); req.destroy();
-      fs.rm(path.join(dir, file), { force: true }, () => {});
-    }
+  const parts = []; let size = 0; let tooBig = false;
+  await new Promise((resolve) => {
+    req.on("data", (c) => { size += c.length; if (size > LIMITS.uploadBytes) { tooBig = true; req.destroy(); resolve(); } else parts.push(c); });
+    req.on("end", resolve); req.on("error", resolve); req.on("close", resolve);
   });
-  req.pipe(out);
-  out.on("finish", () => {
-    if (aborted || size === 0) { fs.rm(path.join(dir, file), { force: true }, () => {}); return json(res, 400, { error: "Empty or oversized upload" }); }
-    const item = { id, by: member.pid, byName: member.name, kind: info[1], url: `/media/${room.code}/${file}`, ts: Date.now() };
-    room.media.push(item);
+  if (tooBig) return json(res, 413, { error: "File too large (max 40 MB)" });
+  if (size === 0) return json(res, 400, { error: "Empty upload" });
+  const uploader = verifyToken(bearer(req)) || member.uid || null;
+  const id = crypto.randomBytes(8).toString("hex");
+  try {
+    const row = await store.putMedia({ id, room: room.code, uploader, uploaderName: member.name, kind: info[1], mime: ctype, ext: info[0] }, Buffer.concat(parts));
+    const item = mediaItem({ ...row, byPid: member.pid }, room.code);
     room.lastActive = Date.now();
     broadcast(room, { t: "media", item });
     json(res, 201, item);
-  });
-  out.on("error", () => json(res, 500, { error: "Could not save file" }));
+  } catch (e) {
+    console.error("upload failed:", e.message);
+    json(res, 500, { error: "Could not save file" });
+  }
+}
+
+/** GET /media/ROOM/ID.ext[?dl=1] - plays inline, or downloads with ?dl=1 */
+async function handleMediaGet(req, res, url, roomCode, id) {
+  const meta = await store.getMedia(roomCode, id);
+  if (!meta) { res.writeHead(404); return res.end("Expired or not found"); }
+  const out = await store.openMedia(meta, req.headers.range).catch(() => null);
+  if (!out || !out.body) { res.writeHead(out ? out.status : 404, out ? out.headers : {}); return res.end(); }
+  const headers = { ...out.headers, "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=600" };
+  if (url.searchParams.get("dl")) {
+    const stamp = new Date(meta.createdAt).toISOString().slice(0, 16).replace(/[-:T]/g, "");
+    headers["Content-Disposition"] = `attachment; filename="ridecrew-${stamp}-${meta.id.slice(0, 6)}.${meta.ext}"`;
+  }
+  res.writeHead(out.status, headers);
+  if (Buffer.isBuffer(out.body)) return res.end(out.body);
+  out.body.on("error", () => res.destroy());
+  out.body.pipe(res);
+}
+
+// ---------- accounts and friends API ----------
+async function handleAccountApi(req, res, p) {
+  if (req.method === "POST" && (p === "/api/signup" || p === "/api/login")) {
+    if (throttled(req)) return json(res, 429, { error: "Too many attempts. Wait a minute and try again." });
+    const body = await readJson(req);
+    const raw = String(body.username || "").trim();
+    const username = raw.toLowerCase();
+    const password = String(body.password || "");
+    if (!/^[a-z0-9_]{3,20}$/.test(username)) return json(res, 400, { error: "Username: 3 to 20 letters, numbers or underscores." });
+    if (password.length < 6 || password.length > 100) return json(res, 400, { error: "Password must be 6 to 100 characters." });
+    if (p === "/api/signup") {
+      const salt = crypto.randomBytes(16).toString("hex");
+      const user = await store.createUser({ username, displayName: clean(raw, 24) || username, salt, hash: hashPw(password, salt) });
+      if (!user) return json(res, 409, { error: "That username is taken." });
+      return json(res, 201, { token: signToken(user.id), user: publicUser(user) });
+    }
+    const user = await store.getUserByName(username);
+    const ok = user && crypto.timingSafeEqual(Buffer.from(hashPw(password, user.salt)), Buffer.from(user.hash));
+    if (!ok) return json(res, 401, { error: "Wrong username or password." });
+    return json(res, 200, { token: signToken(user.id), user: publicUser(user) });
+  }
+  const me = await authedUser(req);
+  if (!me) return json(res, 401, { error: "Please log in." });
+  if (req.method === "GET" && p === "/api/me") return json(res, 200, { user: publicUser(me) });
+
+  if (req.method === "GET" && p === "/api/friends") {
+    const rows = await store.listFriendships(me.id);
+    const out = { friends: [], incoming: [], outgoing: [] };
+    for (const f of rows) {
+      const otherId = f.requester === me.id ? f.addressee : f.requester;
+      const o = await store.getUserById(otherId);
+      if (!o) continue;
+      const entry = { id: f.id, userId: o.id, username: o.username, displayName: o.displayName };
+      if (f.status === "accepted") out.friends.push({ ...entry, online: userSockets.has(o.id) });
+      else if (f.addressee === me.id) out.incoming.push(entry);
+      else out.outgoing.push(entry);
+    }
+    return json(res, 200, out);
+  }
+  if (req.method === "POST" && p === "/api/friends/request") {
+    const body = await readJson(req);
+    const target = await store.getUserByName(String(body.username || "").trim().toLowerCase());
+    if (!target) return json(res, 404, { error: "No rider with that username." });
+    if (target.id === me.id) return json(res, 400, { error: "That is you." });
+    const existing = await store.getFriendship(me.id, target.id);
+    if (existing) {
+      if (existing.status === "pending" && existing.addressee === me.id) { // they already asked us: accept
+        await store.acceptFriendship(existing.id);
+        notifyUser(target.id, { t: "friends" });
+        return json(res, 200, { status: "accepted" });
+      }
+      return json(res, 409, { error: existing.status === "accepted" ? "Already friends." : "Request already sent." });
+    }
+    await store.createFriendship(me.id, target.id);
+    notifyUser(target.id, { t: "friends", from: me.displayName });
+    return json(res, 201, { status: "pending" });
+  }
+  if (req.method === "POST" && (p === "/api/friends/respond" || p === "/api/friends/remove")) {
+    const body = await readJson(req);
+    const rows = await store.listFriendships(me.id);
+    const f = rows.find((x) => x.id === String(body.id));
+    if (!f) return json(res, 404, { error: "Not found." });
+    const other = f.requester === me.id ? f.addressee : f.requester;
+    if (p === "/api/friends/respond" && f.addressee === me.id && f.status === "pending" && body.accept) await store.acceptFriendship(f.id);
+    else await store.deleteFriendship(f.id);
+    notifyUser(other, { t: "friends" });
+    return json(res, 200, { ok: true });
+  }
+  if (req.method === "GET" && p === "/api/my-media") {
+    const items = await store.listMedia({ uploader: me.id });
+    return json(res, 200, { items: items.map((m) => ({ ...mediaItem(m, m.room), room: m.room })) });
+  }
+  return json(res, 404, { error: "Not found" });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -358,7 +525,7 @@ const server = http.createServer(async (req, res) => {
     "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; media-src 'self' blob:; " +
     "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org https://router.project-osrm.org; manifest-src 'self'; frame-ancestors 'none'");
   try {
-    if (p === "/health") return json(res, 200, { status: "ok", rooms: rooms.size });
+    if (p === "/health") return json(res, 200, { status: "ok", rooms: rooms.size, storage: store.kind });
 
     if (req.method === "POST" && p === "/api/rooms") {
       const body = await readJson(req);
@@ -375,8 +542,11 @@ const server = http.createServer(async (req, res) => {
       const room = rooms.get(m[1].toUpperCase());
       return room ? handleUpload(req, res, room) : json(res, 404, { error: "Room not found" });
     }
-    m = /^\/media\/([A-Z0-9]{6})\/([a-f0-9]{16}\.[a-z0-9]{3,4})$/.exec(p);
-    if (req.method === "GET" && m) return serveFile(req, res, path.join(UPLOAD_DIR, m[1], m[2]), { cacheSeconds: 3600 });
+    m = /^\/media\/([A-Z0-9]{6})\/([a-f0-9]{16})\.[a-z0-9]{3,4}$/.exec(p);
+    if (req.method === "GET" && m) return await handleMediaGet(req, res, url, m[1], m[2]);
+    if (p.startsWith("/api/") && p !== "/api/rooms") {
+      if (/^\/api\/rooms\//.test(p)) { /* handled above */ } else return await handleAccountApi(req, res, p);
+    }
 
     if (req.method === "GET" || req.method === "HEAD") {
       // /r/CODE opens the app with the code filled in
@@ -387,7 +557,8 @@ const server = http.createServer(async (req, res) => {
     }
     json(res, 404, { error: "Not found" });
   } catch (e) {
-    json(res, 400, { error: "Bad request" });
+    console.error("request failed:", req.method, p, e.message);
+    if (!res.headersSent) json(res, e instanceof SyntaxError || e.message === "too large" ? 400 : 500, { error: "Request failed" });
   }
 });
 
@@ -398,6 +569,9 @@ server.on("upgrade", (req, socket) => {
 });
 
 if (require.main === module) {
+  if (!process.env.SESSION_SECRET) console.warn("SESSION_SECRET is not set: logins will be invalidated whenever the server restarts.");
+  console.log(`Storage: ${store.kind}`);
+  sweep();
   server.listen(PORT, () => console.log(`RideCrew running on http://localhost:${PORT}`));
 }
-module.exports = { server, rooms, LIMITS };
+module.exports = { server, rooms, LIMITS, store };

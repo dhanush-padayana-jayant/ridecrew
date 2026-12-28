@@ -9,6 +9,8 @@ A live app for riding groups. Create a ride, share the code, and everyone sees e
 - **Now playing**: riders post what they are listening to (typed by hand, see limits)
 - **Photos and videos** shared into the ride's gallery
 - **Group voice call**: tap join and everyone in the call hears each other (WebRTC)
+- **Accounts and friends** (optional): sign up with a username, add friends, and invite them to a ride with one tap
+- **Download** any shared photo or video; uploads are **deleted automatically 24 hours** after they were shared
 - Installable on a phone home screen (PWA); no accounts, no app store
 
 ## How it works
@@ -19,12 +21,23 @@ A zero-dependency Node.js server (`server.js`) holds rides in memory and talks t
 - Position is shared only while "Share my live location" is on and you are in the ride; leaving stops it
 - Rides idle for 12 hours are deleted along with their uploads
 
+## Accounts, friends and cloud photos (Supabase, free)
+
+Without setup, accounts and uploads are kept on the server's own disk. A free Render service erases its disk on every restart or redeploy, so accounts, friends and photos would vanish. To keep them, connect a free [Supabase](https://supabase.com) project:
+
+1. Create a Supabase project. In **SQL Editor**, paste and run `supabase/schema.sql` (creates the tables and a private `ride-media` bucket).
+2. In **Project Settings → API**, copy the **Project URL** and the **service_role** (or secret) key. This key is a server-side secret: never put it in the app code or share it.
+3. In Render → your service → **Environment**, add `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`. `SESSION_SECRET` is generated for you by `render.yaml`.
+4. Redeploy. `GET /health` now reports `"storage": "supabase"`.
+
+Shared photos and videos are removed 24 hours after upload (a sweep runs every 10 minutes and expired files are no longer served).
+
 ## Run locally
 
 ```bash
 node server.js          # needs Node 20+, nothing to install
 # open http://localhost:3000
-npm test                # 9 server tests
+npm test                # server and storage tests
 ```
 
 On a phone, GPS and the microphone only work over **HTTPS** (or localhost), so for real use deploy it.
@@ -38,6 +51,10 @@ On a phone, GPS and the microphone only work over **HTTPS** (or localhost), so f
 A Dockerfile is included for other hosts. It has not been built or run by the author.
 
 ## Honest limitations
+
+- **The Supabase connection was tested only against a stand-in fake of its API**, not the real service, so expect to fix small things on first use.
+- Accounts are username and password only (no email), so a forgotten password cannot be recovered. Passwords are hashed with scrypt; sessions last 30 days. This is a small hobby-grade login, not a hardened identity system.
+- Anyone with a photo's link can open it until it expires; links are long random strings and are only shown inside the ride.
 
 - **Not tested on real phones yet.** Server logic is covered by automated tests, and a two-browser end-to-end test (with a stand-in map library) checks riders, destination, song, photo upload and the voice connection. Real GPS, map tiles and microphones were not exercised.
 - Group voice uses Google's STUN server and **no TURN relay**, so on some mobile networks or firewalls the call may fail to connect. Mesh calls also get heavy beyond ~6 riders.
@@ -53,4 +70,4 @@ Never handle your phone while riding. Mount it, use earphones for the call, and 
 
 ## Tests
 
-`test/server.test.js` (node:test) and `e2e/e2e.py` (Playwright, Python).
+`test/server.test.js` and `test/supabase.test.js` (node:test), and `e2e/e2e.py` and `e2e/e2e_accounts.py` (Playwright, Python).
