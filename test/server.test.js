@@ -7,7 +7,10 @@ const os = require("node:os");
 const path = require("node:path");
 
 process.env.UPLOAD_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "ridecrew-"));
-const { server, rooms } = require("../server.js");
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "ridecrew-data-"));
+process.env.SESSION_SECRET = "test-secret";
+process.env.MEDIA_TTL_MS = "1500";
+const { server, rooms, store } = require("../server.js");
 
 let base, wsBase;
 test.before(async () => {
@@ -181,4 +184,92 @@ test("rooms limit members and rate-limit floods without crashing", async () => {
   await new Promise((r) => setTimeout(r, 200));
   assert.equal((await api("GET", "/health")).status, 200);
   a.ws.close();
+});
+
+const jpost = (url, body, token) => api("POST", url, JSON.stringify(body), { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) });
+const jget = (url, token) => api("GET", url, undefined, token ? { Authorization: "Bearer " + token } : {});
+
+test("signup, login, wrong password, duplicate and validation", async () => {
+  assert.strictEqual((await jpost("/api/signup", { username: "a", password: "secret1" })).status, 400);
+  assert.strictEqual((await jpost("/api/signup", { username: "asha_r", password: "123" })).status, 400);
+  const s = await jpost("/api/signup", { username: "Asha_R", password: "secret1" });
+  assert.strictEqual(s.status, 201);
+  assert.strictEqual(s.data.user.username, "asha_r");
+  assert.strictEqual(s.data.user.displayName, "Asha_R");
+  assert.strictEqual((await jpost("/api/signup", { username: "asha_r", password: "other12" })).status, 409);
+  assert.strictEqual((await jpost("/api/login", { username: "asha_r", password: "nope123" })).status, 401);
+  const l = await jpost("/api/login", { username: "ASHA_R", password: "secret1" });
+  assert.strictEqual(l.status, 200);
+  assert.strictEqual((await jget("/api/me", l.data.token)).data.user.username, "asha_r");
+  assert.strictEqual((await jget("/api/me", l.data.token + "x")).status, 401);
+  assert.strictEqual((await jget("/api/me")).status, 401);
+  assert.ok(!JSON.stringify(s.data).includes("hash"), "never returns the hash");
+});
+
+test("friend requests, accept, invite to a ride, remove", async () => {
+  const a = (await jpost("/api/signup", { username: "fr_a", password: "secret1" })).data;
+  const b = (await jpost("/api/signup", { username: "fr_b", password: "secret1" })).data;
+  assert.strictEqual((await jpost("/api/friends/request", { username: "nobody_here" }, a.token)).status, 404);
+  assert.strictEqual((await jpost("/api/friends/request", { username: "fr_a" }, a.token)).status, 400);
+  assert.strictEqual((await jpost("/api/friends/request", { username: "fr_b" }, a.token)).status, 201);
+  assert.strictEqual((await jpost("/api/friends/request", { username: "fr_b" }, a.token)).status, 409);
+  let fb = (await jget("/api/friends", b.token)).data;
+  assert.strictEqual(fb.incoming.length, 1);
+  assert.strictEqual((await jget("/api/friends", a.token)).data.outgoing.length, 1);
+  // a stranger cannot respond to someone else's request
+  const c = (await jpost("/api/signup", { username: "fr_c", password: "secret1" })).data;
+  assert.strictEqual((await jpost("/api/friends/respond", { id: fb.incoming[0].id, accept: true }, c.token)).status, 404);
+  // inviting before accepting does nothing
+  const room = (await jpost("/api/rooms", { name: "Dawn ride" })).data;
+  const wsB = new WebSocket(wsBase); const got = [];
+  wsB.onmessage = (e) => got.push(JSON.parse(e.data));
+  await new Promise((r) => (wsB.onopen = r));
+  wsB.send(JSON.stringify({ t: "auth", token: b.token }));
+  const wsA = new WebSocket(wsBase); await new Promise((r) => (wsA.onopen = r));
+  wsA.send(JSON.stringify({ t: "auth", token: a.token }));
+  wsA.send(JSON.stringify({ t: "invite", to: b.user.id, room: room.code }));
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(!got.some((m) => m.t === "invited"), "no invite before friendship is accepted");
+  assert.strictEqual((await jpost("/api/friends/respond", { id: fb.incoming[0].id, accept: true }, b.token)).status, 200);
+  fb = (await jget("/api/friends", b.token)).data;
+  assert.strictEqual(fb.friends.length, 1);
+  const fa = (await jget("/api/friends", a.token)).data;
+  assert.strictEqual(fa.friends[0].online, true, "friend b has a live connection");
+  wsA.send(JSON.stringify({ t: "invite", to: b.user.id, room: room.code }));
+  await new Promise((r) => setTimeout(r, 300));
+  const inv = got.find((m) => m.t === "invited");
+  assert.ok(inv && inv.room === room.code && inv.from === "fr_a");
+  assert.strictEqual((await jpost("/api/friends/remove", { id: fa.friends[0].id }, a.token)).status, 200);
+  assert.strictEqual((await jget("/api/friends", b.token)).data.friends.length, 0);
+  wsA.close(); wsB.close();
+});
+
+test("media: download header, my-media list, and 24h expiry (shortened to 1.5 s here)", async () => {
+  const u = (await jpost("/api/signup", { username: "uploader1", password: "secret1" })).data;
+  const code = (await jpost("/api/rooms", { name: "x" })).data.code;
+  const r = await rider(code, "Up", "cid-up");
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
+  const up = await fetch(`${base}/api/rooms/${code}/media`, { method: "POST", body: png,
+    headers: { "Content-Type": "image/png", "X-Client-Id": "cid-up", Authorization: "Bearer " + u.token } });
+  assert.strictEqual(up.status, 201);
+  const item = await up.json();
+  assert.ok(item.expires > Date.now() && item.expires - item.ts === 1500);
+  const inline = await fetch(base + item.url);
+  assert.strictEqual(inline.status, 200);
+  assert.ok(!inline.headers.get("content-disposition"));
+  const dl = await fetch(base + item.url + "?dl=1");
+  assert.match(dl.headers.get("content-disposition"), /^attachment; filename="ridecrew-\d+-[a-f0-9]{6}\.png"$/);
+  assert.deepStrictEqual(Buffer.from(await dl.arrayBuffer()), png);
+  const mine = await jget("/api/my-media", u.token);
+  assert.strictEqual(mine.data.items.length, 1);
+  assert.strictEqual(mine.data.items[0].room, code);
+  // a late joiner sees it in the state
+  const late = await rider(code, "Late", "cid-late");
+  assert.strictEqual(late.state.media.length, 1);
+  await new Promise((res) => setTimeout(res, 1700));
+  assert.strictEqual((await fetch(base + item.url)).status, 404, "expired media is no longer served");
+  assert.strictEqual((await jget("/api/my-media", u.token)).data.items.length, 0);
+  assert.ok((await store.sweepMedia()) >= 1);
+  assert.strictEqual(fs.readdirSync(path.join(process.env.UPLOAD_DIR, code)).length, 0, "file removed from disk");
+  r.ws.close(); late.ws.close();
 });
