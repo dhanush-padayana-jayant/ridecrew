@@ -23,3 +23,8 @@ test("riderSvg produces an svg for every item and escapes the plate text", () =>
   for (const s of R.SLOTS) for (const it of R.ITEMS[s.id]) assert.match(R.riderSvg({ [s.id]: it.id }), /^<svg[\s\S]*<\/svg>$/);
   assert.ok(!R.riderSvg({ plateText: '<script>"x"' }).includes("<script>"));
 });
+
+test("plate text allows a full 13-character registration and trims anything longer", () => {
+  assert.strictEqual(R.cleanPlate("ka 01 ab 1234"), "KA 01 AB 1234");
+  assert.strictEqual(R.cleanPlate("KA01.AB-1234567890"), "KA01.AB-12345");
+});
