@@ -17,6 +17,7 @@
     map: null, markers: new Map(), destMarker: null, pickMode: false, watchId: null, sharing: true,
     lastSent: 0, lastPos: null, wake: null, reconnect: 0, leaving: false, followMe: true,
     local: null, peers: new Map(), muted: false, inCall: false,
+    user: null, token: store.get("rc_token"), userWs: null, invite: null,
     route: null, routeLine: null, routeKey: "", routeAt: 0, routeBusy: false, navigating: false, voice: false, spoken: "",
   };
 
@@ -41,7 +42,7 @@
 
   function homeMsg(t) { $("homeMsg").textContent = t || ""; }
   function needName() {
-    const n = $("name").value.trim();
+    const n = S.user ? S.user.displayName : $("name").value.trim();
     if (!n) { homeMsg("Enter your name first."); $("name").focus(); return null; }
     store.set("rc_name", n); S.name = n; return n;
   }
@@ -110,7 +111,7 @@
     S.ws = ws;
     ws.onopen = () => {
       S.reconnect = 0; showStatus("");
-      ws.send(JSON.stringify({ t: "join", room: S.room.code, name: S.name, cid }));
+      ws.send(JSON.stringify({ t: "join", room: S.room.code, name: S.name, cid, token: S.token || undefined }));
     };
     ws.onmessage = (ev) => { try { onMessage(JSON.parse(ev.data)); } catch (e) { console.error(e); } };
     ws.onclose = () => {
@@ -314,24 +315,31 @@
   $("handle").ondblclick = () => $("sheet").classList.toggle("collapsed");
 
   // ---------- media ----------
-  function renderGallery() {
-    const g = $("gallery"); g.textContent = "";
-    for (const it of [...S.media].reverse()) {
+  const left = (ts) => { const h = (ts - Date.now()) / 3600000; return h <= 0 ? "expired" : h < 1 ? `${Math.max(1, Math.round(h * 60))} min left` : `${Math.round(h)} h left`; };
+  function tiles(target, items, withBy) {
+    target.textContent = "";
+    for (const it of items) {
       const box = el("div", "item");
       if (it.kind === "image") { const i = el("img"); i.src = it.url; i.loading = "lazy"; i.alt = `Photo by ${it.byName}`; box.append(i); }
       else { const v = el("video"); v.src = it.url + "#t=0.1"; v.preload = "metadata"; v.muted = true; v.playsInline = true; box.append(v, el("span", "play", "▶")); }
-      box.append(el("div", "by", it.byName));
+      const dl = el("a", "tile-dl", "⬇"); dl.href = it.url + "?dl=1"; dl.setAttribute("download", ""); dl.title = "Download"; dl.onclick = (e) => e.stopPropagation();
+      box.append(dl, el("div", "by", withBy ? it.byName : left(it.expires)));
       box.onclick = () => openLightbox(it);
-      g.append(box);
+      target.append(box);
     }
   }
+  function renderGallery() { tiles($("gallery"), [...S.media].reverse(), true); }
   function openLightbox(it) {
     const body = $("lightboxBody"); body.textContent = "";
     if (it.kind === "image") { const i = el("img"); i.src = it.url; body.append(i); }
     else { const v = el("video"); v.src = it.url; v.controls = true; v.autoplay = true; v.playsInline = true; body.append(v); }
+    $("lightDl").href = it.url + "?dl=1";
+    $("lightMeta").textContent = `${it.byName} · ${left(it.expires)}`;
     $("lightbox").classList.remove("hidden");
   }
-  $("lightbox").onclick = () => { $("lightbox").classList.add("hidden"); $("lightboxBody").textContent = ""; };
+  const closeLightbox = () => { $("lightbox").classList.add("hidden"); $("lightboxBody").textContent = ""; };
+  $("lightbox").onclick = (e) => { if (e.target === $("lightbox")) closeLightbox(); };
+  $("lightClose").onclick = closeLightbox;
   $("fileInput").onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = "";
     const msg = $("uploadMsg");
@@ -339,7 +347,7 @@
       msg.style.color = "var(--muted)"; msg.textContent = `Uploading ${i + 1} of ${files.length}…`;
       try {
         const r = await fetch(`/api/rooms/${S.room.code}/media`, { method: "POST", body: f,
-          headers: { "Content-Type": f.type || "application/octet-stream", "X-Client-Id": cid } });
+          headers: { "Content-Type": f.type || "application/octet-stream", "X-Client-Id": cid, ...(S.token ? { Authorization: "Bearer " + S.token } : {}) } });
         if (!r.ok) throw new Error((await r.json()).error || "Upload failed");
       } catch (err) { msg.style.color = ""; msg.textContent = `${f.name}: ${err.message}`; return; }
     }
@@ -532,6 +540,145 @@
   $("navStart").onclick = startNav;
   $("navStop").onclick = () => { stopNav(); fitAll(); };
   $("navVoice").onclick = () => { S.voice = !S.voice; $("navVoice").textContent = S.voice ? "🔊" : "🔇"; if (S.voice) speak("Voice directions on"); };
+
+
+  // ---------- accounts, friends, invites ----------
+  const apiFetch = async (path, opts = {}) => {
+    const r = await fetch(path, { ...opts, headers: { "Content-Type": "application/json", ...(S.token ? { Authorization: "Bearer " + S.token } : {}), ...(opts.headers || {}) } });
+    let data = null; try { data = await r.json(); } catch { /* empty */ }
+    if (r.status === 401 && S.token && path !== "/api/login") logout(true);
+    if (!r.ok) throw new Error((data && data.error) || "Something went wrong");
+    return data;
+  };
+  function setUser(user, token) {
+    S.user = user; S.token = token; store.set("rc_token", token || "");
+    const on = !!user;
+    $("userChip").classList.toggle("hidden", !on); $("loginBtn").classList.toggle("hidden", on);
+    $("friendsCard").classList.toggle("hidden", !on); $("nameField").classList.toggle("hidden", on);
+    $("inviteBtn").classList.toggle("hidden", !on);
+    if (on) { $("userName").textContent = user.displayName; S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); }
+    else { $("mediaCard").classList.add("hidden"); if (S.userWs) { S.userWs.close(); S.userWs = null; } }
+  }
+  function logout(expired) {
+    setUser(null, "");
+    if (expired) homeMsg("Your session expired. Please log in again.");
+  }
+  $("logoutBtn").onclick = () => logout();
+
+  let authMode = "login";
+  function showAuth(mode) {
+    authMode = mode;
+    $("authTitle").textContent = mode === "login" ? "Log in" : "Create your account";
+    $("authSubmit").textContent = mode === "login" ? "Log in" : "Sign up";
+    $("authSwitch").textContent = mode === "login" ? "New here? Create an account" : "Already have an account? Log in";
+    $("authPass").autocomplete = mode === "login" ? "current-password" : "new-password";
+    $("authMsg").textContent = "";
+    $("authModal").classList.remove("hidden"); $("authUser").focus();
+  }
+  $("loginBtn").onclick = () => showAuth("login");
+  $("authSwitch").onclick = () => showAuth(authMode === "login" ? "signup" : "login");
+  $("authClose").onclick = () => $("authModal").classList.add("hidden");
+  const submitAuth = async () => {
+    $("authMsg").textContent = "";
+    try {
+      const d = await apiFetch(authMode === "login" ? "/api/login" : "/api/signup", { method: "POST", body: JSON.stringify({ username: $("authUser").value, password: $("authPass").value }) });
+      $("authPass").value = ""; $("authModal").classList.add("hidden");
+      setUser(d.user, d.token);
+    } catch (e) { $("authMsg").textContent = e.message; }
+  };
+  $("authSubmit").onclick = submitAuth;
+  $("authPass").addEventListener("keydown", (e) => { if (e.key === "Enter") submitAuth(); });
+
+  function connectUserWs() {
+    if (S.userWs || !S.token) return;
+    const ws = new WebSocket(wsUrl()); S.userWs = ws;
+    ws.onopen = () => ws.send(JSON.stringify({ t: "auth", token: S.token }));
+    ws.onmessage = (ev) => {
+      let m; try { m = JSON.parse(ev.data); } catch { return; }
+      if (m.t === "friends") { loadFriends(); if (m.from) toast(`${m.from} sent you a friend request`); }
+      if (m.t === "invited") toast(`${m.from} invited you to "${m.roomName}"`, m.room);
+      if (m.t === "invite-sent") showStatus("Invite sent", 2000);
+    };
+    ws.onclose = () => { S.userWs = null; if (S.token && !S.leaving) setTimeout(connectUserWs, 4000); };
+  }
+  function toast(text, room) {
+    $("toastText").textContent = text;
+    $("toastJoin").classList.toggle("hidden", !room);
+    $("toastJoin").onclick = () => { location.href = `/r/${room}?auto=1`; };
+    $("toast").classList.remove("hidden");
+    clearTimeout(toast.t); toast.t = setTimeout(() => $("toast").classList.add("hidden"), 20000);
+  }
+  $("toastX").onclick = () => $("toast").classList.add("hidden");
+
+  let friendsCache = { friends: [], incoming: [], outgoing: [] };
+  async function loadFriends() {
+    if (!S.token) return;
+    try { friendsCache = await apiFetch("/api/friends"); } catch { return; }
+    renderFriends(); renderInviteList();
+  }
+  function friendRow(f, buttons) {
+    const li = el("li");
+    li.append(el("div", "avatar", initial(f.displayName)));
+    const info = el("div", "rider-info");
+    const nm = el("div", "name"); if (f.online != null) nm.append(el("span", f.online ? "dot-on" : "dot-off"));
+    nm.append(document.createTextNode(f.displayName));
+    info.append(nm, el("div", "sub", "@" + f.username + (f.online != null ? (f.online ? " · online" : " · offline") : "")));
+    li.firstChild.style.background = "#334155";
+    const act = el("div", "friend-actions");
+    for (const [label, fn, cls] of buttons) { const b = el("button", cls || "", label); b.onclick = fn; act.append(b); }
+    li.append(info, act); return li;
+  }
+  function renderFriends() {
+    const ul = $("friendList"); ul.textContent = "";
+    const { friends, incoming, outgoing } = friendsCache;
+    $("friendsBadge").textContent = incoming.length; $("friendsBadge").classList.toggle("hidden", !incoming.length);
+    for (const f of incoming) ul.append(friendRow(f, [["Accept", () => respond(f.id, true), "primary"], ["Decline", () => respond(f.id, false)]]));
+    for (const f of friends) ul.append(friendRow(f, [["Remove", () => { if (confirm(`Remove ${f.displayName} from your friends?`)) remove(f.id); }]]));
+    for (const f of outgoing) {
+      const row = friendRow({ ...f, online: null }, [["Cancel", () => remove(f.id)]]);
+      row.querySelector(".sub").textContent = "@" + f.username + " · request sent";
+      ul.append(row);
+    }
+    if (!ul.children.length) ul.append(el("li", "hint", "No friends yet. Add someone by their username."));
+  }
+  const respond = (id, accept) => apiFetch("/api/friends/respond", { method: "POST", body: JSON.stringify({ id, accept }) }).then(loadFriends).catch((e) => ($("friendMsg").textContent = e.message));
+  const remove = (id) => apiFetch("/api/friends/remove", { method: "POST", body: JSON.stringify({ id }) }).then(loadFriends).catch((e) => ($("friendMsg").textContent = e.message));
+  $("friendAdd").onclick = async () => {
+    const u = $("friendName").value.trim(); if (!u) return;
+    $("friendMsg").style.color = ""; $("friendMsg").textContent = "";
+    try {
+      const d = await apiFetch("/api/friends/request", { method: "POST", body: JSON.stringify({ username: u }) });
+      $("friendName").value = ""; $("friendMsg").style.color = "var(--ok)"; $("friendMsg").textContent = d.status === "accepted" ? "You are now friends." : "Request sent.";
+      loadFriends();
+    } catch (e) { $("friendMsg").textContent = e.message; }
+  };
+  $("friendName").addEventListener("keydown", (e) => { if (e.key === "Enter") $("friendAdd").click(); });
+
+  async function loadMyMedia() {
+    try {
+      const d = await apiFetch("/api/my-media");
+      $("mediaCard").classList.toggle("hidden", !d.items.length);
+      tiles($("myMedia"), d.items.reverse(), false);
+    } catch { /* ignore */ }
+  }
+
+  function renderInviteList() {
+    const ul = $("inviteList"); if (!ul) return; ul.textContent = "";
+    for (const f of friendsCache.friends) {
+      ul.append(friendRow(f, [["Invite", () => { if (S.userWs && S.userWs.readyState === 1 && S.room) S.userWs.send(JSON.stringify({ t: "invite", to: f.userId, room: S.room.code })); }, "primary"]]));
+    }
+    if (!ul.children.length) ul.append(el("li", "hint", "Add friends from the home screen first."));
+  }
+  $("inviteBtn").onclick = () => { loadFriends(); $("inviteModal").classList.remove("hidden"); };
+  $("inviteClose").onclick = () => $("inviteModal").classList.add("hidden");
+
+  setInterval(() => { if (S.token && !document.hidden) loadFriends(); }, 30000);
+
+  // restore the session on load; an invite from a friend (?auto=1) joins straight away
+  const autoJoin = urlCode && new URLSearchParams(location.search).get("auto") === "1";
+  const maybeAutoJoin = () => { if (autoJoin && ($("name").value.trim() || S.user)) $("joinBtn").click(); };
+  if (S.token) apiFetch("/api/me").then((d) => { setUser(d.user, S.token); maybeAutoJoin(); }).catch(() => { setUser(null, ""); });
+  else maybeAutoJoin();
 
   // ---------- boot ----------
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

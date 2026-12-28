@@ -14,30 +14,52 @@
 <body>
 
 <main id="home" class="screen">
-  <div class="brand"><span class="logo">🏍️</span><h1>RideCrew</h1><p>Ride together. See everyone live.</p></div>
+  <header class="home-top">
+    <span class="mini-brand">🏍️ RideCrew</span>
+    <div id="userChip" class="user-chip hidden"><span id="userName"></span><button id="logoutBtn" class="link">Log out</button></div>
+    <button id="loginBtn" class="ghost">Log in / Sign up</button>
+  </header>
 
-  <label class="field">Your name
+  <section class="hero">
+    <div class="hero-glow"></div>
+    <h1>Ride together.<br><span>See everyone live.</span></h1>
+    <p>One code. Live map with every rider's name, route to the destination, group voice call, and a shared photo and video album.</p>
+    <div class="chips"><span>📍 Live map</span><span>🧭 Navigation</span><span>🎙️ Group call</span><span>📸 Shared album</span><span>🎵 Now playing</span></div>
+  </section>
+
+  <label id="nameField" class="field">Your name on the map
     <input id="name" maxlength="24" placeholder="e.g. Dhanush" autocomplete="nickname">
   </label>
 
-  <section class="card">
-    <h2>Start a ride</h2>
-    <label class="field">Ride name
-      <input id="rideName" maxlength="40" placeholder="Sunday morning ride">
-    </label>
-    <button id="createBtn" class="primary">Create ride</button>
-    <p class="hint">You can set the destination once you are in.</p>
-  </section>
-
-  <section class="card">
-    <h2>Join a ride</h2>
-    <label class="field">Ride code
-      <input id="code" maxlength="8" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
-    </label>
-    <button id="joinBtn">Join ride</button>
-  </section>
-
+  <div class="actions">
+    <section class="card action">
+      <h2>🚦 Start a ride</h2>
+      <input id="rideName" maxlength="40" placeholder="Ride name, e.g. Sunday morning ride" aria-label="Ride name">
+      <button id="createBtn" class="primary">Create ride</button>
+      <p class="hint">Set the destination once you are in, then share the code.</p>
+    </section>
+    <section class="card action">
+      <h2>🔑 Join a ride</h2>
+      <input id="code" maxlength="8" placeholder="Ride code, e.g. ABC123" autocapitalize="characters" autocomplete="off" aria-label="Ride code">
+      <button id="joinBtn" class="primary alt">Join ride</button>
+      <p class="hint">Got a link from a friend? Just open it.</p>
+    </section>
+  </div>
   <p id="homeMsg" class="msg" role="alert"></p>
+
+  <section id="friendsCard" class="card hidden">
+    <h2>👥 Friends <span id="friendsBadge" class="badge hidden"></span></h2>
+    <div class="song-row"><input id="friendName" maxlength="20" placeholder="Add a friend by username" autocapitalize="none"><button id="friendAdd">Add</button></div>
+    <p id="friendMsg" class="msg"></p>
+    <ul id="friendList" class="riders"></ul>
+  </section>
+
+  <section id="mediaCard" class="card hidden">
+    <h2>🖼️ My recent photos and videos</h2>
+    <p class="hint">Files you shared stay available for 24 hours after upload, then they are deleted automatically.</p>
+    <div id="myMedia" class="gallery"></div>
+  </section>
+
   <p class="safety">Safety first: never handle your phone while riding. Mount it, use earphones for the group call, and let a passenger or a stop handle everything else.</p>
 </main>
 
@@ -84,6 +106,7 @@
         <button id="songBtn">Share</button>
       </div>
       <label class="switch"><input type="checkbox" id="shareToggle" checked> Share my live location</label>
+      <button id="inviteBtn" class="wide hidden">👥 Invite friends to this ride</button>
       <ul id="riderList" class="riders"></ul>
     </div>
 
@@ -124,7 +147,30 @@
   </div>
 </div>
 
-<div id="lightbox" class="modal hidden"><div id="lightboxBody" class="lightbox"></div></div>
+<div id="lightbox" class="modal hidden"><div class="lightbox"><div id="lightboxBody"></div><div class="lightbar"><span id="lightMeta"></span><a id="lightDl" class="dl-btn" download>⬇ Download</a><button id="lightClose">Close</button></div></div></div>
+
+<div id="authModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Log in or sign up">
+  <div class="modal-body">
+    <h2 id="authTitle">Log in</h2>
+    <label class="field">Username<input id="authUser" maxlength="20" autocapitalize="none" autocomplete="username" placeholder="3 to 20 letters, numbers or _"></label>
+    <label class="field">Password<input id="authPass" type="password" maxlength="100" autocomplete="current-password" placeholder="At least 6 characters"></label>
+    <p id="authMsg" class="msg" role="alert"></p>
+    <div class="modal-actions"><button id="authSubmit" class="primary">Log in</button><button id="authClose">Cancel</button></div>
+    <p class="hint"><button id="authSwitch" class="link">New here? Create an account</button></p>
+    <p class="hint">An account lets you add friends, invite them to rides and see your recent uploads. There is no email, so a forgotten password cannot be recovered. Guests can still join any ride.</p>
+  </div>
+</div>
+
+<div id="inviteModal" class="modal hidden" role="dialog" aria-modal="true" aria-label="Invite friends">
+  <div class="modal-body">
+    <h2>Invite friends</h2>
+    <ul id="inviteList" class="riders"></ul>
+    <p class="hint">Friends who are online get a prompt to join this ride. Others can use the invite link (🔗).</p>
+    <div class="modal-actions"><button id="inviteClose">Close</button></div>
+  </div>
+</div>
+
+<div id="toast" class="toast hidden" role="status"><span id="toastText"></span><button id="toastJoin" class="primary">Join</button><button id="toastX" aria-label="Dismiss">✕</button></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="/app.js"></script>
