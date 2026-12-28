@@ -715,8 +715,9 @@
     const on = !!user;
     $("userChip").classList.toggle("hidden", !on); $("loginBtn").classList.toggle("hidden", on);
     $("friendsCard").classList.toggle("hidden", !on); $("nameField").classList.toggle("hidden", on);
+    $("meCard").classList.toggle("hidden", !on); $("guestHero").classList.toggle("hidden", on);
     $("inviteBtn").classList.toggle("hidden", !on);
-    if (on) { $("userName").textContent = user.displayName; S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); loadHistory(); checkUnlocks(); }
+    if (on) { $("userName").textContent = user.displayName; $("userAv").textContent = initial(user.displayName); S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); loadHistory(); refreshMe(); }
     else { $("mediaCard").classList.add("hidden"); $("historyCard").classList.add("hidden"); if (S.userWs) { S.userWs.close(); S.userWs = null; } }
   }
   function logout(expired) {
@@ -861,21 +862,37 @@
     catch (e) { $("profMsg").textContent = e.message; }
   }
   $("profileBtn").onclick = openProfile;
-  $("profClose").onclick = () => $("profile").classList.add("hidden");
+  $("profClose").onclick = () => { $("profile").classList.add("hidden"); refreshMe(); };
   const seenKey = () => "rc_seen_rides_" + (S.user ? S.user.id : "");
   const markSeen = (n) => store.set(seenKey(), String(n));
-  async function checkUnlocks() { // tell the rider when a finished ride unlocked something
+  function renderMe(d) {
+    const lk = RC.withDefaults(d.look);
+    $("meChar").innerHTML = RC.riderSvg(lk);
+    $("meName").textContent = d.user.displayName;
+    $("meRides").textContent = String(d.rides);
+    $("meBest").textContent = d.best ? kmTxt(d.best.distM) : "–";
+    $("meFast").textContent = d.fastest ? `${d.fastest.kmh} km/h` : "–";
+    const total = RC.UNLOCKS.length, got = Math.min(d.rides, total);
+    $("meUnlockCount").textContent = `${got} / ${total} unlocked`;
+    $("meBar").style.width = `${Math.round((got / total) * 100)}%`;
+    const next = RC.UNLOCKS[got];
+    $("meUnlockTxt").textContent = next ? `Finish your next ride to unlock: ${RC.find(next[0], next[1]).name}` : "Everything unlocked. Nice riding!";
+  }
+  async function refreshMe() { // draws the home card, and tells the rider when a finished ride unlocked something
     try {
-      const d = await apiFetch("/api/profile"), seen = store.get(seenKey());
-      if (seen === null || seen === "" || seen === undefined) { markSeen(d.rides); return; }
+      const d = await apiFetch("/api/profile"); renderMe(d);
+      const seen = store.get(seenKey());
+      if (seen === "") { markSeen(d.rides); return; }
       const before = Math.min(Number(seen) || 0, RC.UNLOCKS.length), now = Math.min(d.rides, RC.UNLOCKS.length);
       if (now > before) {
         const names = RC.UNLOCKS.slice(before, now).map(([s, id]) => RC.find(s, id).name);
-        toast(`🎉 New item unlocked: ${names.join(", ")}. Open 👤 Profile to wear it.`);
+        toast(`🎉 New item unlocked: ${names.join(", ")}. Tap Customise to wear it.`);
         markSeen(d.rides);
       }
     } catch { /* ignore */ }
   }
+  $("meChar").onclick = openProfile;
+  $("meChar").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") openProfile(); });
 
   // ---------- ride history ----------
   const rideDate = (ms) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });

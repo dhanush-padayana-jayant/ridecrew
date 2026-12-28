@@ -16,11 +16,25 @@
 <main id="home" class="screen">
   <header class="home-top">
     <span class="mini-brand">🏍️ RideCrew</span>
-    <div id="userChip" class="user-chip hidden"><button id="profileBtn" class="link" aria-label="My profile">👤 Profile</button><span id="userName"></span><button id="logoutBtn" class="link">Log out</button></div>
+    <div id="userChip" class="user-chip hidden"><span id="userAv" class="chip-av"></span><span id="userName"></span><button id="logoutBtn" class="link">Log out</button></div>
     <button id="loginBtn" class="ghost">Log in / Sign up</button>
   </header>
 
-  <section class="hero">
+  <section id="meCard" class="me-card hidden">
+    <div class="me-glow"></div>
+    <div id="meChar" class="me-char" role="button" tabindex="0" aria-label="Open my profile"></div>
+    <div class="me-body">
+      <div class="me-head"><div><div id="meName" class="me-name"></div><div class="me-sub">Ready to ride</div></div><button id="profileBtn" class="primary">Customise</button></div>
+      <div class="stat-grid">
+        <div class="stat"><span class="label">Rides</span><strong id="meRides">0</strong></div>
+        <div class="stat"><span class="label">Best ride</span><strong id="meBest">–</strong></div>
+        <div class="stat"><span class="label">Fastest</span><strong id="meFast">–</strong></div>
+      </div>
+      <div class="unlock"><div class="unlock-row"><span id="meUnlockTxt"></span><span id="meUnlockCount"></span></div><div class="bar"><i id="meBar"></i></div></div>
+    </div>
+  </section>
+
+  <section class="hero" id="guestHero">
     <div class="hero-glow"></div>
     <h1>Ride together.<br><span>See everyone live.</span></h1>
     <p>One code. Live map with every rider's name, route to the destination, group voice call, and a shared photo and video album.</p>
