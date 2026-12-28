@@ -17,6 +17,7 @@
     map: null, markers: new Map(), destMarker: null, pickMode: false, watchId: null, sharing: true,
     lastSent: 0, lastPos: null, wake: null, reconnect: 0, leaving: false, followMe: true,
     local: null, peers: new Map(), muted: false, inCall: false,
+    route: null, routeLine: null, routeKey: "", routeAt: 0, routeBusy: false, navigating: false, voice: false, spoken: "",
   };
 
   // ---------- small utils ----------
@@ -202,6 +203,7 @@
       if (!S.sharing) return;
       sendPos(S.lastPos);
       applyOwnPos();
+      navTick();
     }, (err) => {
       showStatus(err.code === 1 ? "Location permission denied. Allow location for this site to share it." : "Cannot get your location right now.");
     }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 20000 });
@@ -241,6 +243,7 @@
     const d = S.room && S.room.dest;
     $("destLabel").textContent = d ? (d.label || "Pinned location") : "Not set";
     if (S.map) renderDestMarker();
+    routeSync();
   }
   function renderRiders() {
     const list = $("riderList"); list.textContent = "";
@@ -419,6 +422,116 @@
     p.pc.close(); p.audio.srcObject = null; p.audio.remove(); S.peers.delete(id);
   }
   function closeAllPeers() { for (const id of [...S.peers.keys()]) closePeer(id); }
+
+
+  // ---------- route and navigation ----------
+  const OSRM = "https://router.project-osrm.org/route/v1/driving/";
+  const km = (m) => (m >= 1000 ? (m / 1000).toFixed(m >= 10000 ? 0 : 1) + " km" : Math.max(10, Math.round(m / 10) * 10) + " m");
+  const mins = (s) => { const m = Math.max(1, Math.round(s / 60)); return m >= 60 ? Math.floor(m / 60) + " h " + (m % 60) + " min" : m + " min"; };
+  const MAN = {
+    "turn:left": ["⬅", "Turn left"], "turn:right": ["➡", "Turn right"], "turn:sharp left": ["↰", "Turn sharp left"], "turn:sharp right": ["↱", "Turn sharp right"],
+    "turn:slight left": ["↖", "Bear left"], "turn:slight right": ["↗", "Bear right"], "turn:straight": ["⬆", "Continue straight"], "turn:uturn": ["↩", "Make a U-turn"],
+  };
+  function describe(step) {
+    const mv = step.maneuver || {}, name = step.name ? " onto " + step.name : "";
+    if (mv.type === "arrive") return ["🏁", "Arrive at your destination"];
+    if (mv.type === "roundabout" || mv.type === "rotary") return ["⭮", "At the roundabout take exit " + (mv.exit || "") + name];
+    if (mv.type === "depart") return ["⬆", "Head out" + (step.name ? " on " + step.name : "")];
+    const key = "turn:" + (mv.modifier || "straight");
+    const m = MAN[key] || ["⬆", "Continue"];
+    const verb = mv.type === "fork" ? m[1].replace("Turn", "Keep").replace("Bear", "Keep") : m[1];
+    return [m[0], verb + name];
+  }
+  // metres from point p to segment a-b (flat-earth approximation, fine at city scale)
+  function segDist(p, a, b) {
+    const k = Math.cos((p[0] * Math.PI) / 180), X = (q) => [q[1] * k * 111320, q[0] * 110540];
+    const P = X(p), A = X(a), B = X(b), dx = B[0] - A[0], dy = B[1] - A[1], l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((P[0] - A[0]) * dx + (P[1] - A[1]) * dy) / l2)) : 0;
+    return Math.hypot(P[0] - (A[0] + t * dx), P[1] - (A[1] + t * dy));
+  }
+  function progress(pos) {
+    const r = S.route; let best = Infinity, bi = 0;
+    for (let i = 0; i < r.pts.length - 1; i++) { const d = segDist([pos.lat, pos.lng], r.pts[i], r.pts[i + 1]); if (d < best) { best = d; bi = i; } }
+    return { off: best, idx: bi, remaining: Math.max(0, r.cum[r.cum.length - 1] - r.cum[bi]) };
+  }
+  function clearRoute() {
+    if (S.routeLine && S.map) S.map.removeLayer(S.routeLine);
+    S.routeLine = null; S.route = null; S.routeKey = ""; stopNav(true);
+    $("navBar").classList.add("hidden");
+  }
+  function routeSync() {
+    const d = S.room && S.room.dest;
+    if (!d) return clearRoute();
+    const key = d.lat.toFixed(5) + "," + d.lng.toFixed(5);
+    if (key !== S.routeKey) { S.routeKey = key; S.route = null; fetchRoute(true); }
+  }
+  async function fetchRoute(first) {
+    const d = S.room && S.room.dest, p = S.lastPos;
+    if (!d || !p || S.routeBusy) { if (d && !p) showStatus("Waiting for your location to plan the route…", 4000); return; }
+    S.routeBusy = true; S.routeAt = Date.now();
+    const key = S.routeKey;
+    try {
+      const url = OSRM + p.lng + "," + p.lat + ";" + d.lng + "," + d.lat + "?overview=full&geometries=geojson&steps=true";
+      const res = await fetch(url);
+      const j = await res.json();
+      if (key !== S.routeKey) return;
+      if (j.code !== "Ok" || !j.routes || !j.routes[0]) throw new Error(j.code || "no route");
+      const rt = j.routes[0];
+      const pts = rt.geometry.coordinates.map((c) => [c[1], c[0]]);
+      const cum = [0];
+      for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + haversine({ lat: pts[i - 1][0], lng: pts[i - 1][1] }, { lat: pts[i][0], lng: pts[i][1] }));
+      const steps = rt.legs.flatMap((l) => l.steps);
+      S.route = { pts, cum, steps, dist: rt.distance, dur: rt.duration };
+      if (S.routeLine) S.map.removeLayer(S.routeLine);
+      S.routeLine = L.polyline(pts, { color: "#f97316", weight: 6, opacity: 0.9 }).addTo(S.map);
+      $("navBar").classList.remove("hidden");
+      if (first && !S.navigating) S.map.fitBounds(pts, { padding: [60, 60] });
+      navTick(true);
+    } catch (e) {
+      showStatus("Could not get a route right now. The straight-line distance still works.", 5000);
+    } finally { S.routeBusy = false; }
+  }
+  function navTick(force) {
+    if (!S.route || !S.lastPos) return;
+    const pr = progress(S.lastPos), r = S.route;
+    const frac = r.dist ? Math.min(1, pr.remaining / r.cum[r.cum.length - 1]) : 1;
+    const dur = r.dur * frac;
+    $("navEta").textContent = mins(dur) + " · " + km(pr.remaining);
+    $("navSub").textContent = "Arrive " + new Date(Date.now() + dur * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + " · " + (S.room.dest.label || "Destination");
+    if (S.navigating) {
+      if (pr.remaining < 30) { $("navIcon").textContent = "🏁"; $("navDist").textContent = ""; $("navText").textContent = "You have arrived"; speak("You have arrived"); return stopNav(false, true); }
+      // next manoeuvre = first step whose start point is still ahead of us on the route
+      const covered = r.cum[r.cum.length - 1] - pr.remaining;
+      let run = 0, next = r.steps[r.steps.length - 1], toNext = pr.remaining;
+      for (let i = 0; i < r.steps.length - 1; i++) { run += r.steps[i].distance; if (run > covered + 1) { next = r.steps[i + 1]; toNext = run - covered; break; } }
+      const [icon, text] = describe(next);
+      $("navIcon").textContent = icon; $("navDist").textContent = km(toNext); $("navText").textContent = text;
+      const tag = text + "|" + (toNext < 120 ? "now" : toNext < 500 ? "soon" : "far");
+      if (toNext < 500 && tag !== S.spoken) { S.spoken = tag; speak((toNext < 120 ? "" : "In " + km(toNext) + ", ") + text); }
+    }
+    if (pr.off > 80 && Date.now() - S.routeAt > 15000 && !S.routeBusy) { showStatus("Off route, finding a new way…", 3000); fetchRoute(false); }
+  }
+  function speak(t) {
+    if (!S.voice || !("speechSynthesis" in window)) return;
+    try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(t)); } catch { /* unsupported */ }
+  }
+  function startNav() {
+    if (!S.route) return;
+    S.navigating = true; S.followMe = true; S.spoken = "";
+    $("navBanner").classList.remove("hidden"); $("navStart").classList.add("hidden"); $("navStop").classList.remove("hidden");
+    $("sheet").classList.remove("expanded"); $("sheet").classList.add("collapsed");
+    if (S.lastPos) S.map.setView([S.lastPos.lat, S.lastPos.lng], 17);
+    navTick(true);
+  }
+  function stopNav(silent, arrived) {
+    S.navigating = false;
+    $("navBanner").classList.toggle("hidden", !arrived); $("navStop").classList.add("hidden");
+    $("navStart").classList.remove("hidden");
+    if (!arrived) try { speechSynthesis.cancel(); } catch { /* unsupported */ }
+  }
+  $("navStart").onclick = startNav;
+  $("navStop").onclick = () => { stopNav(); fitAll(); };
+  $("navVoice").onclick = () => { S.voice = !S.voice; $("navVoice").textContent = S.voice ? "🔊" : "🔇"; if (S.voice) speak("Voice directions on"); };
 
   // ---------- boot ----------
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

@@ -50,7 +50,17 @@
     </div>
   </header>
   <div id="statusBar" class="status"></div>
+  <div id="navBanner" class="nav-banner hidden" aria-live="polite">
+    <div id="navIcon" class="nav-icon">⬆</div>
+    <div class="nav-text"><strong id="navDist"></strong><span id="navText"></span></div>
+  </div>
   <div id="map" aria-label="Live map"></div>
+  <div id="navBar" class="nav-bar hidden">
+    <div class="nav-sum"><strong id="navEta"></strong><span id="navSub"></span></div>
+    <button id="navVoice" class="icon" title="Voice directions" aria-label="Voice directions">🔇</button>
+    <button id="navStart" class="primary">Start</button>
+    <button id="navStop" class="hidden">Exit</button>
+  </div>
   <div class="map-buttons">
     <button id="fitBtn" class="round" title="Show everyone" aria-label="Show everyone">⤢</button>
     <button id="meBtn" class="round" title="Center on me" aria-label="Center on me">◎</button>
