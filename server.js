@@ -105,6 +105,20 @@ function buildSummary(room) {
   };
 }
 
+// ---------- ride history (kept for logged-in riders who were in the ride) ----------
+function saveRideHistory(room) {
+  if (!room.uids.size || !room.summary) return;
+  const s = room.summary;
+  store.saveRide({ id: crypto.randomUUID(), code: room.code, name: s.name, startedAt: s.startedAt, endedAt: s.endedAt, summary: s, userIds: [...room.uids] })
+    .catch((e) => console.error("could not save ride history:", e.message));
+}
+const rideListItem = (r) => ({
+  id: r.id, name: r.name, startedAt: r.startedAt, endedAt: r.endedAt,
+  riders: r.summary.riders.map((x) => x.name),
+  distM: r.summary.riders.reduce((m, x) => Math.max(m, x.dist), 0),
+  rideMs: Math.max(0, (r.summary.finishedAt || r.endedAt) - (r.summary.startedAt || r.endedAt)),
+});
+
 // ---------- accounts ----------
 const b64 = (b) => Buffer.from(b).toString("base64url");
 function signToken(uid) {
@@ -146,7 +160,7 @@ function createRoom(name, dest) {
   const code = newCode();
   const room = {
     code, name: clean(name, 40) || "Ride", dest: validDest(dest), created: Date.now(),
-    lastActive: Date.now(), members: new Map(), call: new Set(), gone: [], goneRaw: [], summary: null, mediaCount: 0,
+    lastActive: Date.now(), members: new Map(), call: new Set(), gone: [], goneRaw: [], summary: null, mediaCount: 0, uids: new Set(),
   };
   rooms.set(code, room);
   return room;
@@ -324,7 +338,7 @@ function handleSocket(socket) {
       }
       m.ws = socket; m.lastSeen = Date.now();
       const tokenUid = verifyToken(msg.token);
-      if (tokenUid) m.uid = tokenUid;
+      if (tokenUid) { m.uid = tokenUid; r.uids.add(tokenUid); }
       room = r; me = m; r.lastActive = Date.now(); joining = true;
       store.listMedia({ room: r.code }).catch(() => []).then((items) => {
         joining = false;
@@ -356,6 +370,7 @@ function handleSocket(socket) {
       case "finish":
         if (!room.summary) {
           room.summary = buildSummary(room);
+          saveRideHistory(room);
           for (const m of room.members.values()) m.pos = null;
           broadcast(room, { t: "ended", summary: room.summary });
         }
@@ -563,6 +578,15 @@ async function handleAccountApi(req, res, p) {
     else await store.deleteFriendship(f.id);
     notifyUser(other, { t: "friends" });
     return json(res, 200, { ok: true });
+  }
+  if (req.method === "GET" && p === "/api/rides") {
+    const rides = await store.listRides(me.id);
+    return json(res, 200, { rides: rides.map(rideListItem) });
+  }
+  const rm = /^\/api\/rides\/([0-9a-f-]{36})$/.exec(p);
+  if (req.method === "GET" && rm) {
+    const ride = await store.getRide(rm[1], me.id);
+    return ride ? json(res, 200, { ride: { id: ride.id, summary: ride.summary } }) : json(res, 404, { error: "Ride not found" });
   }
   if (req.method === "GET" && p === "/api/my-media") {
     const items = await store.listMedia({ uploader: me.id });

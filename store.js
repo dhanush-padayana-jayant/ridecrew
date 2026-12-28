@@ -15,6 +15,8 @@
  *   putMedia(meta, buffer)                     meta: {id, room, uploader, uploaderName, kind, mime, ext}
  *   listMedia({room} | {uploader}) -> [meta]   only items younger than the TTL
  *   openMedia(meta, rangeHeader) -> {status, headers, body}   body is a Buffer or a Readable
+ *   saveRide({id, code, name, startedAt, endedAt, summary, userIds}) -> void   (ride history, kept for good)
+ *   listRides(userId) -> [ride]   newest first, at most 100;  getRide(id, userId) -> ride | null (null if not a member)
  *   sweepMedia() -> number deleted             removes items older than the TTL
  */
 const fs = require("fs");
@@ -27,7 +29,7 @@ const MEDIA_TTL_MS = Number(process.env.MEDIA_TTL_MS) || 24 * 3600 * 1000;
 function localStore({ dataDir, uploadDir }) {
   fs.mkdirSync(dataDir, { recursive: true });
   const file = path.join(dataDir, "data.json");
-  let db = { users: [], friendships: [], media: [] };
+  let db = { users: [], friendships: [], media: [], rides: [] };
   try { db = { ...db, ...JSON.parse(fs.readFileSync(file, "utf8")) }; } catch { /* first run */ }
   let timer = null;
   const save = () => {
@@ -86,6 +88,11 @@ function localStore({ dataDir, uploadDir }) {
       }
       return { status: 200, headers: { ...headers, "Content-Length": st.size }, body: fs.createReadStream(f) };
     },
+    async saveRide(r) { db.rides.push({ ...r, createdAt: Date.now() }); save(); },
+    async listRides(userId) {
+      return db.rides.filter((r) => r.userIds.includes(userId)).sort((a, b) => b.endedAt - a.endedAt).slice(0, 100);
+    },
+    async getRide(id, userId) { return db.rides.find((r) => r.id === id && r.userIds.includes(userId)) || null; },
     async sweepMedia() {
       const old = db.media.filter((m) => !alive(m));
       for (const m of old) await fs.promises.rm(mediaPath(m), { force: true });
@@ -118,6 +125,7 @@ function supabaseStore({ url, key, bucket = "ride-media" }) {
   const user = (r) => (r ? { id: r.id, username: r.username, displayName: r.display_name, salt: r.pw_salt, hash: r.pw_hash } : null);
   const friend = (r) => (r ? { id: r.id, requester: r.requester, addressee: r.addressee, status: r.status } : null);
   const media = (r) => ({ id: r.id, room: r.room, uploader: r.uploader, uploaderName: r.uploader_name, kind: r.kind, mime: r.mime, ext: r.ext, size: r.size, createdAt: Date.parse(r.created_at) });
+  const ride = (r) => ({ id: r.id, code: r.code, name: r.name, startedAt: Date.parse(r.started_at), endedAt: Date.parse(r.ended_at), summary: r.summary });
   const objPath = (m) => `${m.room}/${m.id}.${m.ext}`;
   const cutoff = () => enc(iso(Date.now() - MEDIA_TTL_MS));
 
@@ -172,6 +180,22 @@ function supabaseStore({ url, key, bucket = "ride-media" }) {
       const headers = { "Content-Type": m.mime, "Accept-Ranges": "bytes" };
       for (const h of ["content-length", "content-range"]) if (res.headers.get(h)) headers[h.replace(/(^|-)./g, (c) => c.toUpperCase())] = res.headers.get(h);
       return { status: res.status, headers, body: Readable.fromWeb(res.body) };
+    },
+    async saveRide(r) {
+      await rest("POST", "rides", "", { id: r.id, code: r.code, name: r.name, started_at: iso(r.startedAt), ended_at: iso(r.endedAt), summary: r.summary });
+      await rest("POST", "ride_members", "", r.userIds.map((u) => ({ ride_id: r.id, user_id: u })));
+    },
+    async listRides(userId) {
+      const mem = await rest("GET", "ride_members", `user_id=eq.${enc(userId)}&select=ride_id&order=created_at.desc&limit=100`);
+      if (!mem.length) return [];
+      const rows = await rest("GET", "rides", `id=in.(${mem.map((x) => enc(x.ride_id)).join(",")})&select=*`);
+      return rows.map(ride).sort((a, b) => b.endedAt - a.endedAt);
+    },
+    async getRide(id, userId) {
+      const mem = await rest("GET", "ride_members", `ride_id=eq.${enc(id)}&user_id=eq.${enc(userId)}&select=ride_id&limit=1`);
+      if (!mem.length) return null;
+      const rows = await rest("GET", "rides", `id=eq.${enc(id)}&select=*&limit=1`);
+      return rows[0] ? ride(rows[0]) : null;
     },
     async sweepMedia() {
       const old = await rest("DELETE", "media", `created_at=lt.${cutoff()}`, undefined, "return=representation");

@@ -10,6 +10,7 @@ A live app for riding groups. Create a ride, share the code, and everyone sees e
 - **Photos and videos** shared into the ride's gallery
 - **Group voice call**: tap join and everyone in the call hears each other (WebRTC)
 - **Ride cards**: tap 🏁 to finish the ride and every rider gets a shareable 1080x1920 image of their own ride (route, distance, time, top and average speed), plus one for the whole group with a leaderboard. Download or share them
+- **Ride history**: when a ride is finished, it is saved for every rider who was logged in. **My rides** on the home screen lists each one (name, date, who rode, distance); tap one to reopen its group and per-rider route cards. Photos and videos are not part of history, they are deleted after 24 hours. Guests (not logged in) have no history. With Supabase it is kept permanently; on the free Render disk it is lost on restart
 - **Accounts and friends** (optional): sign up with a username, add friends, and invite them to a ride with one tap
 - **Download** any shared photo or video; uploads are **deleted automatically 24 hours** after they were shared
 - Installable on a phone home screen (PWA); no accounts, no app store
@@ -26,7 +27,7 @@ A zero-dependency Node.js server (`server.js`) holds rides in memory and talks t
 
 Without setup, accounts and uploads are kept on the server's own disk. A free Render service erases its disk on every restart or redeploy, so accounts, friends and photos would vanish. To keep them, connect a free [Supabase](https://supabase.com) project:
 
-1. Create a Supabase project. In **SQL Editor**, paste and run `supabase/schema.sql` (creates the tables and a private `ride-media` bucket).
+1. Create a Supabase project. In **SQL Editor**, paste and run `supabase/schema.sql` (creates the tables, including ride history, and a private `ride-media` bucket; safe to run again when you update the app).
 2. In **Project Settings → API**, copy the **Project URL** and the **service_role** (or secret) key. This key is a server-side secret: never put it in the app code or share it.
 3. In Render → your service → **Environment**, add `SUPABASE_URL` and `SUPABASE_SERVICE_KEY`. `SESSION_SECRET` is generated for you by `render.yaml`.
 4. Redeploy. `GET /health` now reports `"storage": "supabase"`.
