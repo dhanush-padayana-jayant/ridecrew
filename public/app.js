@@ -72,8 +72,8 @@
 
   // ---------- entering / leaving ----------
   function enterRide(code) {
-    S.room = { code, name: "Ride", dest: null };
-    store.set("rc_last", code);
+    S.room = { code, name: "Ride", dest: null }; S.ride = true;
+    store.set("rc_last", code); store.set("rc_active", code);
     $("home").classList.add("hidden");
     $("ride").classList.remove("hidden");
     history.replaceState(null, "", `/r/${code}`);
@@ -85,7 +85,7 @@
   }
 
   function leaveRide() {
-    S.leaving = true;
+    S.leaving = true; store.set("rc_active", ""); store.set("rc_nav", "");
     if (S.inCall) leaveCall();
     if (S.ws && S.ws.readyState === 1) S.ws.send(JSON.stringify({ t: "leave" }));
     if (S.ws) S.ws.close();
@@ -127,7 +127,7 @@
 
   function onMessage(m) {
     switch (m.t) {
-      case "error": showStatus(m.error); S.leaving = true; setTimeout(() => (location.href = "/"), 2500); break;
+      case "error": showStatus(m.error); S.leaving = true; store.set("rc_active", ""); setTimeout(() => (location.href = "/"), 2500); break;
       case "state":
         S.you = m.you; S.room = m.room; S.media = m.media; S.call = new Set(m.call);
         S.members = new Map(m.members.map((x) => [x.id, x]));
@@ -495,6 +495,7 @@
       $("navBar").classList.remove("hidden");
       if (first && !S.navigating) S.map.fitBounds(pts, { padding: [60, 60] });
       navTick(true);
+      if (first && store.get("rc_nav") === "1" && !S.navigating) startNav();
     } catch (e) {
       showStatus("Could not get a route right now. The straight-line distance still works.", 5000);
     } finally { S.routeBusy = false; }
@@ -525,14 +526,14 @@
   }
   function startNav() {
     if (!S.route) return;
-    S.navigating = true; S.followMe = true; S.spoken = "";
+    S.navigating = true; S.followMe = true; S.spoken = ""; store.set("rc_nav", "1");
     $("navBanner").classList.remove("hidden"); $("navStart").classList.add("hidden"); $("navStop").classList.remove("hidden");
     $("sheet").classList.remove("expanded"); $("sheet").classList.add("collapsed");
     if (S.lastPos) S.map.setView([S.lastPos.lat, S.lastPos.lng], 17);
     navTick(true);
   }
   function stopNav(silent, arrived) {
-    S.navigating = false;
+    S.navigating = false; if (!silent || arrived) store.set("rc_nav", "");
     $("navBanner").classList.toggle("hidden", !arrived); $("navStop").classList.add("hidden");
     $("navStart").classList.remove("hidden");
     if (!arrived) try { speechSynthesis.cancel(); } catch { /* unsupported */ }
@@ -679,6 +680,29 @@
   const maybeAutoJoin = () => { if (autoJoin && ($("name").value.trim() || S.user)) $("joinBtn").click(); };
   if (S.token) apiFetch("/api/me").then((d) => { setUser(d.user, S.token); maybeAutoJoin(); }).catch(() => { setUser(null, ""); });
   else maybeAutoJoin();
+
+
+  // ---------- staying in the ride while you switch apps ----------
+  // A phone may unload the page while another app is in front. The ride is remembered, so coming back
+  // reconnects and rejoins as the same rider. Only "Leave ride" (or an invalid ride) forgets it.
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !S.room || S.leaving || !S.ride) return;
+    if (!S.ws || S.ws.readyState > 1) { S.reconnect = 0; connect(); }
+    requestWake();
+    if (S.lastPos && S.sharing) sendPos(S.lastPos, true);
+    if (S.userWs === null && S.token) connectUserWs();
+  });
+  window.addEventListener("online", () => { if (S.ride && (!S.ws || S.ws.readyState > 1)) { S.reconnect = 0; connect(); } });
+  async function resumeRide() {
+    const code = store.get("rc_active"), name = store.get("rc_name");
+    if (!code || !name || (urlCode && urlCode.toUpperCase() !== code)) return;
+    try {
+      const r = await fetch(`/api/rooms/${encodeURIComponent(code)}`);
+      if (!r.ok) { store.set("rc_active", ""); store.set("rc_nav", ""); return; }
+      S.name = name; enterRide(code);
+    } catch { /* offline: stay on the home screen, the ride is still remembered */ }
+  }
+  resumeRide();
 
   // ---------- boot ----------
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
