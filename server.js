@@ -351,11 +351,11 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = decodeURIComponent(url.pathname);
   res.setHeader("Permissions-Policy", "geolocation=(self), microphone=(self), camera=(self)");
-  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Content-Security-Policy",
     "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; " +
-    "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com; media-src 'self' blob:; " +
+    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; media-src 'self' blob:; " +
     "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org; manifest-src 'self'; frame-ancestors 'none'");
   try {
     if (p === "/health") return json(res, 200, { status: "ok", rooms: rooms.size });
