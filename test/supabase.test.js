@@ -157,3 +157,16 @@ test("ride history: save, list newest first for members only, fetch one", async 
   assert.strictEqual(one.endedAt, 1800000000000); assert.deepStrictEqual(one.summary.riders[0].trail, [[1, 2], [1.1, 2.1]]);
   assert.strictEqual(await st.getRide(newId, c.id), null);
 });
+
+test("profile data: per-ride stats are listed for the member and the look is saved", async () => {
+  const a = await st.createUser({ username: "pf_a", displayName: "A", salt: "s", hash: "h" });
+  const b = await st.createUser({ username: "pf_b", displayName: "B", salt: "s", hash: "h" });
+  const id = crypto.randomUUID();
+  await st.saveRide({ id, code: "ABC234", name: "R", startedAt: 1, endedAt: 2, summary: { riders: [] }, userIds: [a.id, b.id],
+    memberStats: { [a.id]: { name: "R", endedAt: 2, dist: 900, topKmh: 60, durationMs: 5, avgKmh: 30 } } });
+  assert.deepStrictEqual((await st.listRideStats(a.id)).map((x) => x.dist), [900]);
+  assert.deepStrictEqual(await st.listRideStats(b.id), [{}], "a ride saved without stats still counts");
+  assert.strictEqual((await st.getUserById(a.id)).look, null);
+  await st.setLook(a.id, { bike: "sport", plateText: "HI" });
+  assert.deepStrictEqual((await st.getUserById(a.id)).look, { bike: "sport", plateText: "HI" });
+});

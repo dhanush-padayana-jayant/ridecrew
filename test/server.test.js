@@ -350,3 +350,56 @@ test("ride history: saved for logged-in riders who took part, with name, riders 
   assert.strictEqual((await jget("/api/rides/not-a-uuid", ta)).status, 404);
   for (const x of [a, b, guest]) x.ws.close();
 });
+
+test("profile: stats come from finished rides; items unlock one per ride; locked or unknown items are refused", async () => {
+  const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.8.8.8" };
+  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret1" }), hdr)).data;
+  const x = await su("prof_x"), y = await su("prof_y");
+  assert.deepStrictEqual((await jget("/api/profile", x.token)).data.rides, 0);
+  assert.strictEqual((await jget("/api/profile")).status, 401);
+  const mk = (n, end, st) => store.saveRide({ id: require("node:crypto").randomUUID(), code: "ABC234", name: n, startedAt: end - 1000, endedAt: end,
+    summary: { name: n, riders: [] }, userIds: [x.user.id], memberStats: { [x.user.id]: { name: n, endedAt: end, ...st } } });
+  await mk("Short fast", 1000, { dist: 5000, topKmh: 110, durationMs: 1, avgKmh: 40 });
+  await mk("Long slow", 2000, { dist: 42000, topKmh: 70, durationMs: 1, avgKmh: 40 });
+  let p = (await jget("/api/profile", x.token)).data;
+  assert.strictEqual(p.rides, 2); assert.strictEqual(p.best.name, "Long slow"); assert.strictEqual(p.best.distM, 42000);
+  assert.strictEqual(p.fastest.name, "Short fast"); assert.strictEqual(p.fastest.kmh, 110);
+  assert.strictEqual(p.look.bike, "commuter", "default look");
+  const y0 = (await jget("/api/profile", y.token)).data;
+  assert.strictEqual(y0.rides, 0); assert.strictEqual(y0.best, null); assert.strictEqual(y0.fastest, null);
+
+  const full = { bike: "sport", paint: "blue", helmet: "black", jacket: "red", plate: "yellow", plateText: "ka 01-ab!!" };
+  let r = await jpost("/api/profile/look", { look: full }, x.token);
+  assert.strictEqual(r.status, 200); assert.strictEqual(r.data.look.plateText, "KA 01-AB", "plate text is cleaned");
+  assert.strictEqual((await jget("/api/profile", x.token)).data.look.paint, "blue", "saved");
+  // 2 rides: ride 1 item (neon paint) and ride 2 item (stripe helmet) are open; ride 3 (hi-vis jacket) is not
+  assert.strictEqual((await jpost("/api/profile/look", { look: { ...full, paint: "neon", helmet: "stripe" } }, x.token)).status, 200);
+  const locked = await jpost("/api/profile/look", { look: { ...full, jacket: "hivis" } }, x.token);
+  assert.strictEqual(locked.status, 400); assert.match(locked.data.error, /locked/);
+  assert.strictEqual((await jpost("/api/profile/look", { look: { ...full, bike: "nope" } }, x.token)).status, 400);
+  assert.strictEqual((await jpost("/api/profile/look", { look: { ...full, paint: "neon" } }, y.token)).status, 400, "a rider with no rides cannot use ride-1 items");
+  assert.strictEqual((await jpost("/api/profile/look", { look: full }, y.token)).status, 200, "starter items are free");
+});
+
+test("a finished ride stores each logged-in rider's own stats for the profile", async () => {
+  const { trackPos } = require("../server.js");
+  const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.7.7.7" };
+  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret1" }), hdr)).data;
+  const fast = await su("stat_fast"), slow = await su("stat_slow");
+  const code = (await jpost("/api/rooms", { name: "Stats run" })).data.code;
+  const joinAs = (name, cid, token) => new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsBase); ws.onerror = reject;
+    ws.onopen = () => { ws.send(JSON.stringify({ t: "join", room: code, name, cid, token })); setTimeout(() => resolve(ws), 150); };
+  });
+  const a = await joinAs("Fast", "cid-s-a", fast.token), b = await joinAs("Slow", "cid-s-b", slow.token);
+  const room = rooms.get(code), T = Date.now() - 300000;
+  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-s-a"), { lat: 13 + i * 0.002, lng: 77.5, ts: T + i * 10000, speed: 20, acc: 5 });
+  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-s-b"), { lat: 13 + i * 0.0005, lng: 77.5, ts: T + i * 10000, speed: 5, acc: 5 });
+  a.send(JSON.stringify({ t: "finish" })); await new Promise((r) => setTimeout(r, 300));
+  const pf = (await jget("/api/profile", fast.token)).data, ps = (await jget("/api/profile", slow.token)).data;
+  assert.strictEqual(pf.rides, 1); assert.strictEqual(ps.rides, 1);
+  assert.ok(pf.best.distM > ps.best.distM * 2, "each rider gets their own distance");
+  assert.ok(pf.fastest.kmh > ps.fastest.kmh);
+  assert.ok(room.summary.riders.every((r) => !("uid" in r)), "user ids are never sent to clients");
+  a.close(); b.close();
+});
