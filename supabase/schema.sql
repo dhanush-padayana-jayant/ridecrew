@@ -36,9 +36,29 @@ create table if not exists public.media (
 create index if not exists media_room_idx on public.media (room, created_at);
 create index if not exists media_uploader_idx on public.media (uploader, created_at);
 
+-- Finished rides (name, riders, route and stats) are kept for good, for every logged-in rider who took part.
+create table if not exists public.rides (
+  id uuid primary key,
+  code text not null,
+  name text not null,
+  started_at timestamptz not null,
+  ended_at timestamptz not null,
+  summary jsonb not null,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.ride_members (
+  ride_id uuid not null references public.rides(id) on delete cascade,
+  user_id uuid not null references public.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (ride_id, user_id)
+);
+create index if not exists ride_members_user_idx on public.ride_members (user_id, created_at desc);
+
 alter table public.users enable row level security;
 alter table public.friendships enable row level security;
 alter table public.media enable row level security;
+alter table public.rides enable row level security;
+alter table public.ride_members enable row level security;
 
 -- Private storage bucket for shared photos and videos (the server deletes files after 24 hours).
 insert into storage.buckets (id, name, public)
