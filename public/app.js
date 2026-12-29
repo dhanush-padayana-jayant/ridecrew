@@ -153,7 +153,8 @@
   // Light map by day, dark map at night, judged from the sun's position where the rider is.
   const TILES = {
     day: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opt: { maxZoom: 19, attribution: "© OpenStreetMap contributors" } },
-    night: { url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", opt: { maxZoom: 19, subdomains: "abcd", attribution: "© OpenStreetMap contributors © CARTO" } },
+    // CARTO's free dark tiles now need an API key, so night uses the same OSM tiles, darkened with CSS (see #map.night in style.css)
+    night: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opt: { maxZoom: 19, attribution: "© OpenStreetMap contributors" } },
   };
   function mapIsDay() {
     const c = S.lastPos || (S.map && S.map.getCenter ? S.map.getCenter() : null) || { lat: 20.59, lng: 78.96 };
@@ -441,13 +442,37 @@
     for (const t of ["riders", "media", "call"]) $("tab-" + t).classList.toggle("hidden", t !== b.dataset.tab);
     $("sheet").classList.remove("collapsed");
   }));
-  $("handle").onclick = () => {
-    const s = $("sheet");
-    if (s.classList.contains("collapsed")) s.classList.remove("collapsed");
-    else if (s.classList.contains("expanded")) s.classList.remove("expanded");
-    else s.classList.add("expanded");
-  };
-  $("handle").ondblclick = () => $("sheet").classList.toggle("collapsed");
+  // The handle can be tapped (cycles collapsed / normal / tall) or dragged to any height.
+  (function () {
+    const h = $("handle"), s = $("sheet");
+    let startY = 0, startH = 0, moved = false, drag = false;
+    const minH = () => 104, maxH = () => Math.round(window.innerHeight * 0.85);
+    h.addEventListener("pointerdown", (e) => {
+      drag = true; moved = false; startY = e.clientY; startH = s.getBoundingClientRect().height;
+      try { h.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    });
+    h.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dy = startY - e.clientY;
+      if (!moved && Math.abs(dy) < 6) return;
+      if (!moved) { moved = true; s.style.transition = "none"; s.classList.remove("collapsed", "expanded"); }
+      s.style.height = Math.max(minH(), Math.min(maxH(), startH + dy)) + "px";
+    });
+    const end = () => {
+      if (!drag) return; drag = false;
+      s.style.transition = "";
+      if (moved) { h._justDragged = true; setTimeout(() => (h._justDragged = false), 50); if (S.map) setTimeout(() => S.map.invalidateSize(), 50); }
+    };
+    h.addEventListener("pointerup", end); h.addEventListener("pointercancel", end);
+    h.onclick = () => {
+      if (h._justDragged) return;
+      if (s.style.height) { s.style.height = ""; s.classList.add("expanded"); return; }
+      if (s.classList.contains("collapsed")) s.classList.remove("collapsed");
+      else if (s.classList.contains("expanded")) s.classList.remove("expanded");
+      else s.classList.add("expanded");
+    };
+  })();
+  $("handle").ondblclick = () => { $("sheet").style.height = ""; $("sheet").classList.toggle("collapsed"); };
 
   // ---------- media ----------
   const left = (ts) => { const h = (ts - Date.now()) / 3600000; return h <= 0 ? "expired" : h < 1 ? `${Math.max(1, Math.round(h * 60))} min left` : `${Math.round(h)} h left`; };
@@ -820,7 +845,7 @@
     if (!S.route) return;
     S.navigating = true; S.followMe = true; S.spoken = ""; store.set("rc_nav", "1");
     $("navBanner").classList.remove("hidden"); $("navStart").classList.add("hidden"); $("navStop").classList.remove("hidden");
-    $("sheet").classList.remove("expanded"); $("sheet").classList.add("collapsed");
+    $("sheet").style.height = ""; $("sheet").classList.remove("expanded"); $("sheet").classList.add("collapsed");
     if (S.lastPos) S.map.setView([S.lastPos.lat, S.lastPos.lng], 17);
     navTick(true);
   }
