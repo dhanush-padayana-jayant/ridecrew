@@ -456,3 +456,26 @@ test("/api/config exposes only the public Spotify client id", async () => {
   assert.deepStrictEqual(Object.keys(r.data), ["spotifyClientId"]);
   assert.strictEqual(typeof r.data.spotifyClientId, "string");
 });
+
+test("friend profile page: friends and yourself only, with stats and recent rides of 15 km or more", async () => {
+  const hdr = (ip) => ({ "Content-Type": "application/json", "x-forwarded-for": ip });
+  const su = async (name, ip) => (await api("POST", "/api/signup", JSON.stringify({ username: name, password: "secret1" }), hdr(ip))).data;
+  const a = await su("fp_alice", "10.9.1.1"), b = await su("fp_bob", "10.9.1.2"), c = await su("fp_carol", "10.9.1.3");
+  const mk = (name, endedAt, st) => store.saveRide({ id: "fp-" + name, code: "FP", name, startedAt: endedAt - 1000, endedAt, summary: { name, riders: [{ name: "Alice", dist: st.dist }, { name: "Bob", dist: 1 }], finishedAt: endedAt, startedAt: endedAt - 1000 }, userIds: [a.user.id], memberStats: { [a.user.id]: { name, endedAt, ...st } } });
+  await mk("Long one", 5000, { dist: 30000, topKmh: 88, durationMs: 3600000, avgKmh: 40 });
+  await mk("Tiny one", 6000, { dist: 2000, topKmh: 140, durationMs: 60000, avgKmh: 30 });
+  assert.strictEqual((await jget("/api/users/fp_alice/profile", b.token)).status, 403, "not friends yet");
+  assert.strictEqual((await jget("/api/users/nobody_here/profile", b.token)).status, 404);
+  await jpost("/api/friends/request", { username: "fp_alice" }, b.token);
+  assert.strictEqual((await jget("/api/users/fp_alice/profile", b.token)).status, 403, "pending is not enough");
+  const rows = (await jget("/api/friends", a.token)).data.incoming;
+  await jpost("/api/friends/respond", { id: rows[0].id, accept: true }, a.token);
+  const r = await jget("/api/users/fp_alice/profile", b.token);
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.data.user.username, "fp_alice"); assert.strictEqual(r.data.rides, 1); assert.strictEqual(r.data.friends, 1);
+  assert.deepStrictEqual(r.data.recent.map((x) => x.name), ["Long one"]);
+  assert.strictEqual(r.data.recent[0].riders, 2); assert.ok(r.data.look && r.data.items.total >= 100);
+  assert.ok(!JSON.stringify(r.data).includes("hash") && !JSON.stringify(r.data).includes("password"));
+  assert.strictEqual((await jget("/api/users/fp_alice/profile", c.token)).status, 403, "a stranger still cannot see it");
+  assert.strictEqual((await jget("/api/users/fp_alice/profile", a.token)).data.self, true);
+});

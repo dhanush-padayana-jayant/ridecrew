@@ -28,3 +28,13 @@ test("plate text allows a full 13-character registration and trims anything long
   assert.strictEqual(R.cleanPlate("ka 01 ab 1234"), "KA 01 AB 1234");
   assert.strictEqual(R.cleanPlate("KA01.AB-1234567890"), "KA01.AB-12345");
 });
+
+test("bigger catalog: many brands, unique ids per slot, and the first 16 unlocks never move", () => {
+  assert.ok(R.ITEMS.bike.length >= 40 && R.brands().length >= 12);
+  assert.ok(R.ITEMS.paint.length >= 20 && R.ITEMS.helmet.length >= 15 && R.ITEMS.jacket.length >= 15 && R.ITEMS.plate.length >= 12);
+  for (const s of R.SLOTS) assert.strictEqual(new Set(R.ITEMS[s.id].map((x) => x.id)).size, R.ITEMS[s.id].length, `${s.id} ids are unique`);
+  assert.deepStrictEqual(R.UNLOCKS.slice(0, 4), [["paint", "neon"], ["helmet", "stripe"], ["jacket", "hivis"], ["plate", "gold"]]);
+  assert.deepStrictEqual(R.UNLOCKS[15], ["bike", "superbike"]);
+  assert.strictEqual(R.UNLOCKS.length, R.SLOTS.reduce((n, s) => n + R.ITEMS[s.id].length - R.STARTERS, 0), "every non-starter item is earnable");
+  assert.ok(R.ITEMS.bike.some((b) => b.brand === "Royal Enfield") && R.ITEMS.bike.some((b) => b.brand === "Ducati"));
+});
