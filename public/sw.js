@@ -1,6 +1,6 @@
 // Minimal offline shell: network first for app files, never touches API, sockets or media.
-const CACHE = "ridecrew-shell-v1";
-const SHELL = ["/", "/index.html", "/style.css", "/app.js"];
+const CACHE = "ridecrew-shell-v2";
+const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/sun.js", "/items.js"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {

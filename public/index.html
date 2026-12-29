@@ -35,10 +35,22 @@
   </section>
 
   <section class="hero" id="guestHero">
-    <div class="hero-glow"></div>
+    <div class="hero-glow"></div><div class="hero-glow g2"></div>
+    <span class="eyebrow">🏍️ Group rides, made easy</span>
     <h1>Ride together.<br><span>See everyone live.</span></h1>
-    <p>One code. Live map with every rider's name, route to the destination, group voice call, and a shared photo and video album.</p>
-    <div class="chips"><span>📍 Live map</span><span>🧭 Navigation</span><span>🎙️ Group call</span><span>📸 Shared album</span><span>🎵 Now playing</span></div>
+    <p>One code is all it takes. Everyone shows up on one live map, with the route, a group call and a shared photo album.</p>
+    <div id="heroRider" class="hero-rider" aria-hidden="true"></div>
+    <div class="hero-cta"><button id="heroStart" class="primary">Start a ride</button><button id="heroLogin" class="ghost-lg">Log in / Sign up</button></div>
+    <div class="hero-stats"><div><strong>Live</strong><span>map</span></div><div><strong>24 h</strong><span>photo album</span></div><div><strong>16</strong><span>items to unlock</span></div></div>
+  </section>
+
+  <section id="featureGrid" class="features">
+    <div class="feat"><span>📍</span><strong>Live map</strong><p>Every rider's name and position, day or night.</p></div>
+    <div class="feat"><span>🧭</span><strong>Navigation</strong><p>Set one destination and everyone gets the route.</p></div>
+    <div class="feat"><span>🎙️</span><strong>Group call</strong><p>Talk to the crew while you ride.</p></div>
+    <div class="feat"><span>📸</span><strong>Shared album</strong><p>Big photos and videos, kept for 24 hours.</p></div>
+    <div class="feat"><span>🏁</span><strong>Ride cards</strong><p>Finish a ride and get a card to share.</p></div>
+    <div class="feat"><span>🎖️</span><strong>Unlocks</strong><p>Every ride of 15 km or more unlocks gear for your rider.</p></div>
   </section>
 
   <label id="nameField" class="field">Your name on the map
@@ -61,9 +73,14 @@
   </div>
   <p id="homeMsg" class="msg" role="alert"></p>
 
+  <section id="howItWorks" class="how">
+    <h2>How it works</h2>
+    <ol><li><b>1</b><span>Create a ride and share the code or link.</span></li><li><b>2</b><span>Friends join and appear on the map.</span></li><li><b>3</b><span>Ride 15 km or more and it counts toward your profile.</span></li></ol>
+  </section>
+
   <section id="historyCard" class="card hidden">
     <h2>🗺️ My rides</h2>
-    <p class="hint" style="margin-top:0">Rides you finish while logged in are saved here with the riders and the route. Tap one to open its cards.</p>
+    <p class="hint" style="margin-top:0">Rides of 15 km or more that you finish while logged in are saved here with the riders and the route. Tap one to open its cards.</p>
     <ul id="rideHistory" class="riders"></ul>
   </section>
 
@@ -134,7 +151,7 @@
     <div id="tab-media" class="tabpane hidden">
       <label class="upload">
         <input id="fileInput" type="file" accept="image/*,video/*" multiple hidden>
-        <span>＋ Add photos / videos (max 40 MB each)</span>
+        <span>＋ Add photos / videos (up to 150 MB each)</span>
       </label>
       <p id="uploadMsg" class="msg"></p>
       <div id="gallery" class="gallery"></div>
@@ -226,6 +243,7 @@
 <div id="toast" class="toast hidden" role="status"><span id="toastText"></span><button id="toastJoin" class="primary">Join</button><button id="toastX" aria-label="Dismiss">✕</button></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/sun.js"></script>
 <script src="/items.js"></script>
 <script src="/app.js"></script>
 </body>

@@ -149,12 +149,29 @@
   }
 
   // ---------- map ----------
+  // Light map by day, dark map at night, judged from the sun's position where the rider is.
+  const TILES = {
+    day: { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", opt: { maxZoom: 19, attribution: "© OpenStreetMap contributors" } },
+    night: { url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", opt: { maxZoom: 19, subdomains: "abcd", attribution: "© OpenStreetMap contributors © CARTO" } },
+  };
+  function mapIsDay() {
+    const c = S.lastPos || (S.map && S.map.getCenter ? S.map.getCenter() : null) || { lat: 20.59, lng: 78.96 };
+    return window.RC_SUN.isDaylight(c.lat, c.lng, new Date());
+  }
+  function applyMapTheme(force) {
+    if (!S.map) return;
+    const mode = mapIsDay() ? "day" : "night";
+    if (!force && S.tileMode === mode) return;
+    if (S.tileLayer) S.map.removeLayer(S.tileLayer);
+    S.tileMode = mode; window.__mapMode = mode;
+    S.tileLayer = L.tileLayer(TILES[mode].url, TILES[mode].opt).addTo(S.map);
+    document.getElementById("map").classList.toggle("night", mode === "night");
+  }
   function initMap() {
     if (S.map) return;
     S.map = L.map("map", { zoomControl: false }).setView([20.5937, 78.9629], 5);
-    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19, attribution: "© OpenStreetMap contributors",
-    }).addTo(S.map);
+    applyMapTheme(true);
+    setInterval(() => applyMapTheme(), 5 * 60 * 1000);
     S.map.on("dragstart", () => { S.followMe = false; });
     S.map.on("click", (e) => {
       if (!S.pickMode) return;
@@ -202,7 +219,9 @@
     if (!navigator.geolocation) return showStatus("This device cannot share location.");
     if (S.watchId != null) return;
     S.watchId = navigator.geolocation.watchPosition((p) => {
+      const firstFix = !S.lastPos;
       S.lastPos = { lat: p.coords.latitude, lng: p.coords.longitude, heading: p.coords.heading, speed: p.coords.speed, acc: p.coords.accuracy };
+      if (firstFix) applyMapTheme();
       if (!S.sharing) return;
       sendPos(S.lastPos);
       applyOwnPos();
@@ -716,10 +735,13 @@
     $("userChip").classList.toggle("hidden", !on); $("loginBtn").classList.toggle("hidden", on);
     $("friendsCard").classList.toggle("hidden", !on); $("nameField").classList.toggle("hidden", on);
     $("meCard").classList.toggle("hidden", !on); $("guestHero").classList.toggle("hidden", on);
+    $("featureGrid").classList.toggle("hidden", on); $("howItWorks").classList.toggle("hidden", on);
     $("inviteBtn").classList.toggle("hidden", !on);
     if (on) { $("userName").textContent = user.displayName; $("userAv").textContent = initial(user.displayName); S.name = user.displayName; store.set("rc_name", user.displayName); connectUserWs(); loadFriends(); loadMyMedia(); loadHistory(); refreshMe(); }
     else { $("mediaCard").classList.add("hidden"); $("historyCard").classList.add("hidden"); if (S.userWs) { S.userWs.close(); S.userWs = null; } }
   }
+  $("heroStart").onclick = () => { $("name").focus(); $("name").scrollIntoView({ behavior: "smooth", block: "center" }); };
+  $("heroLogin").onclick = () => $("loginBtn").click();
   function logout(expired) {
     setUser(null, "");
     if (expired) homeMsg("Your session expired. Please log in again.");
@@ -817,6 +839,7 @@
 
   // ---------- profile and character ----------
   const RC = window.RC_ITEMS;
+  $("heroRider").innerHTML = RC.riderSvg(RC.withDefaults(null));
   let prof = null, profSlot = "bike", look = null;
   const swatch = (slot, it) => {
     const p = it.p; if (slot === "bike") return null;
@@ -941,8 +964,19 @@
   // restore the session on load; an invite from a friend (?auto=1) joins straight away
   const autoJoin = urlCode && new URLSearchParams(location.search).get("auto") === "1";
   const maybeAutoJoin = () => { if (autoJoin && ($("name").value.trim() || S.user)) $("joinBtn").click(); };
-  if (S.token) apiFetch("/api/me").then((d) => { setUser(d.user, S.token); maybeAutoJoin(); }).catch(() => { setUser(null, ""); });
-  else maybeAutoJoin();
+  // Only a real "not logged in" answer (401) signs you out. A slow server waking up, or no signal, keeps your login and retries.
+  function restoreSession(attempt = 0) {
+    apiFetch("/api/me").then((d) => {
+      if (d.token) store.set("rc_token", S.token = d.token);   // every visit renews the 30 days
+      setUser(d.user, S.token); maybeAutoJoin();
+    }).catch(() => {
+      if (!S.token) return;                                      // 401: apiFetch already logged out
+      if (attempt === 0) homeMsg("Reconnecting…");
+      if (attempt < 8) setTimeout(() => restoreSession(attempt + 1), Math.min(2000 * (attempt + 1), 10000));
+      else homeMsg("Cannot reach RideCrew right now. Reopen the app in a moment; you are still logged in.");
+    });
+  }
+  if (S.token) restoreSession(); else maybeAutoJoin();
 
 
   // ---------- staying in the ride while you switch apps ----------
