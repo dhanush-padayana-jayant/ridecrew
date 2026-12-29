@@ -26,6 +26,7 @@
     chopper: { wr: 30, wb: 150, seat: 26, bar: 42, th: 14, tl: 40, lean: -8, long: true },
     adv: { wr: 33, wb: 130, seat: 56, bar: 36, th: 22, tl: 54, lean: 6, fair: true },
     tourer: { wr: 29, wb: 140, seat: 36, bar: 36, th: 20, tl: 56, lean: 2, fair: true, tour: true },
+    scrambler: { wr: 32, wb: 124, seat: 50, bar: 34, th: 17, tl: 44, lean: 8 },
     dirt: { wr: 33, wb: 128, seat: 58, bar: 40, th: 16, tl: 40, lean: 6, dirt: true },
     scooter: { wr: 21, wb: 104, seat: 38, bar: 36, th: 0, tl: 0, lean: 2, scoot: true },
   };
@@ -43,6 +44,11 @@
     ["Triumph", "Speed Twin", "cafe"], ["Triumph", "Street Triple", "naked"], ["Triumph", "Tiger 900", "adv"],
     ["Suzuki", "Hayabusa", "super"], ["Suzuki", "Gixxer SF", "sport"], ["Suzuki", "Access 125", "scooter"],
     ["Vespa", "Primavera", "scooter"], ["Hero", "Splendor", "commuter"], ["Yezdi", "Roadster", "retro"],
+    // the rest of the Royal Enfield range
+    ["Royal Enfield", "Bullet 350", "retro"], ["Royal Enfield", "Meteor 350", "cruiser"], ["Royal Enfield", "Goan Classic 350", "cruiser"],
+    ["Royal Enfield", "Scram 411", "scrambler"], ["Royal Enfield", "Scram 440", "scrambler"], ["Royal Enfield", "Guerrilla 450", "naked"],
+    ["Royal Enfield", "Continental GT 650", "cafe"], ["Royal Enfield", "Super Meteor 650", "cruiser"], ["Royal Enfield", "Shotgun 650", "cruiser"],
+    ["Royal Enfield", "Bear 650", "scrambler"], ["Royal Enfield", "Classic 650", "retro"], ["Royal Enfield", "Bullet 650", "retro"],
   ].map(([brand, model, body]) => ({ id: (brand + "-" + model).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), brand, name: model, p: BODY[body] }));
 
   const ITEMS = {
