@@ -300,3 +300,9 @@ input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgb
 .av-pill.badge { font-size:15px; padding:2px 9px !important; }
 .av-pill.on { background:var(--accent); border-color:var(--accent); color:#1a0f05; font-weight:700; }
 @media (max-width:420px) { .av-edit { flex-direction:column; align-items:center; } .av-rows { width:100%; } }
+
+/* privacy card */
+.danger { background:#dc2626; color:#fff; border-color:#dc2626; }
+.danger-link { color:#fca5a5; }
+.legal { text-align:center; margin:14px 0 0; }
+.legal a { color:inherit; opacity:.8; }

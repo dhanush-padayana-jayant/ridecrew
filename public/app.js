@@ -887,6 +887,28 @@
   }
   $("logoutBtn").onclick = () => logout();
 
+  // ---------- privacy: download my data, delete my account ----------
+  $("exportBtn").onclick = async () => {
+    $("privMsg").textContent = "";
+    try {
+      const d = await apiFetch("/api/account/export");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: "application/json" }));
+      const a = document.createElement("a"); a.href = url; a.download = "ridecrew-my-data.json"; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      $("privMsg").textContent = "Saved as ridecrew-my-data.json.";
+    } catch (e) { $("privMsg").textContent = e.message; }
+  };
+  $("delToggle").onclick = () => { $("delBox").classList.toggle("hidden"); $("delPass").value = ""; $("privMsg").textContent = ""; };
+  $("delCancel").onclick = () => { $("delBox").classList.add("hidden"); $("delPass").value = ""; };
+  $("delGo").onclick = async () => {
+    try {
+      await apiFetch("/api/account/delete", { method: "POST", body: JSON.stringify({ password: $("delPass").value }) });
+      $("delPass").value = ""; $("delBox").classList.add("hidden");
+      store.set("rc_active", ""); store.set("rc_nav", "");
+      logout(); $("profile").classList.add("hidden"); homeMsg("Your account and its data were deleted.");
+    } catch (e) { $("privMsg").textContent = e.message; }
+  };
+
   let authMode = "login";
   function showAuth(mode) {
     authMode = mode;

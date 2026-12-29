@@ -97,6 +97,7 @@
     <div id="myMedia" class="gallery"></div>
   </section>
 
+  <p class="hint legal"><a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a> · <a href="/delete-account">Delete account</a></p>
   <p class="safety">Safety first: never handle your phone while riding. Mount it, use earphones for the group call, and let a passenger or a stop handle everything else.</p>
 </main>
 
@@ -225,6 +226,17 @@
     <h2>🧑 Your profile picture</h2>
     <div class="av-edit"><div id="avPreview" class="av av-xl"></div><div id="avEditor" class="av-rows"></div></div>
   </section>
+  <section class="card" id="privacyCard">
+    <h2>🔒 Privacy and account</h2>
+    <p class="hint">Your data is only used to run the app. <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a></p>
+    <div class="modal-actions"><button id="exportBtn">Download my data</button><button id="delToggle" class="danger-link">Delete my account…</button></div>
+    <div id="delBox" class="hidden">
+      <p class="hint">This permanently deletes your account, friends, ride history and uploaded media. It cannot be undone.</p>
+      <label class="field">Confirm with your password<input id="delPass" type="password" maxlength="100" autocomplete="current-password"></label>
+      <div class="modal-actions"><button id="delGo" class="danger">Delete everything</button><button id="delCancel">Cancel</button></div>
+    </div>
+    <p id="privMsg" class="msg" role="status"></p>
+  </section>
   <section class="card">
     <h2>🎨 Customise your rider</h2>
     <nav id="slotTabs" class="sum-chips"></nav>
@@ -242,11 +254,11 @@
   <div class="modal-body">
     <h2 id="authTitle">Log in</h2>
     <label class="field">Username<input id="authUser" maxlength="20" autocapitalize="none" autocomplete="username" placeholder="3 to 20 letters, numbers or _"></label>
-    <label class="field">Password<input id="authPass" type="password" maxlength="100" autocomplete="current-password" placeholder="At least 6 characters"></label>
+    <label class="field">Password<input id="authPass" type="password" maxlength="100" autocomplete="current-password" placeholder="At least 8 characters"></label>
     <p id="authMsg" class="msg" role="alert"></p>
     <div class="modal-actions"><button id="authSubmit" class="primary">Log in</button><button id="authClose">Cancel</button></div>
     <p class="hint"><button id="authSwitch" class="link">New here? Create an account</button></p>
-    <p class="hint">An account lets you add friends, invite them to rides and see your recent uploads. There is no email, so a forgotten password cannot be recovered. Guests can still join any ride.</p>
+    <p class="hint">An account lets you add friends, invite them to rides and see your recent uploads. There is no email, so a forgotten password cannot be recovered. Guests can still join any ride. By continuing you accept the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
   </div>
 </div>
 
