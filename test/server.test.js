@@ -449,3 +449,10 @@ test("uploads accept big files (default limit 150 MB) and say the real limit whe
   assert.strictEqual(LIMITS.uploadBytes, 150 * 1024 * 1024);
   assert.ok(LIMITS.mediaPerRoom >= 400);
 });
+
+test("/api/config exposes only the public Spotify client id", async () => {
+  const r = await jget("/api/config");
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(Object.keys(r.data), ["spotifyClientId"]);
+  assert.strictEqual(typeof r.data.spotifyClientId, "string");
+});
