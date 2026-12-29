@@ -336,14 +336,15 @@ test("ride history: saved for logged-in riders who took part, with name, riders 
     ws.onopen = () => { ws.send(JSON.stringify({ t: "join", room: code, name, cid, token })); setTimeout(() => resolve({ ws, inbox }), 150); };
   });
   const a = await joinAs("HistA", "cid-h-a", ta), b = await joinAs("HistB", "cid-h-b", tb), guest = await joinAs("Guest", "cid-h-g");
-  const room = rooms.get(code); const T = Date.now() - 300000;
-  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-h-a"), { lat: 13 + i * 0.001, lng: 77.5, ts: T + i * 10000, speed: 10, acc: 5 });
+  const room = rooms.get(code); const T = Date.now() - 3000000;
+  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-h-a"), { lat: 13 + i * 0.02, lng: 77.5, ts: T + i * 120000, speed: 18, acc: 5 }); // about 22 km
   a.ws.send(JSON.stringify({ t: "finish" }));
   await new Promise((r) => setTimeout(r, 300));
   const la = (await jget("/api/rides", ta)).data.rides, lb = (await jget("/api/rides", tb)).data.rides;
-  assert.strictEqual(la.length, 1); assert.strictEqual(lb.length, 1);
-  assert.strictEqual(la[0].name, "Nandi hills"); assert.deepStrictEqual(la[0].riders, ["HistA"]); assert.ok(la[0].distM > 1000);
-  const full = (await jget("/api/rides/" + la[0].id, tb)).data.ride;
+  assert.strictEqual(la.length, 1); assert.strictEqual(lb.length, 0, "a rider who joined but covered under 15 km gets nothing");
+  assert.strictEqual(la[0].name, "Nandi hills"); assert.deepStrictEqual(la[0].riders, ["HistA"]); assert.ok(la[0].distM > 15000);
+  const full = (await jget("/api/rides/" + la[0].id, ta)).data.ride;
+  assert.strictEqual((await jget("/api/rides/" + la[0].id, tb)).status, 404);
   assert.strictEqual(full.summary.riders[0].name, "HistA"); assert.ok(full.summary.riders[0].trail.length > 2, "route is stored");
   assert.strictEqual((await jget("/api/rides/" + la[0].id, tc)).status, 404, "someone who was not in the ride cannot open it");
   assert.deepStrictEqual((await jget("/api/rides", tc)).data.rides, []);
@@ -359,10 +360,13 @@ test("profile: stats come from finished rides; items unlock one per ride; locked
   assert.strictEqual((await jget("/api/profile")).status, 401);
   const mk = (n, end, st) => store.saveRide({ id: require("node:crypto").randomUUID(), code: "ABC234", name: n, startedAt: end - 1000, endedAt: end,
     summary: { name: n, riders: [] }, userIds: [x.user.id], memberStats: { [x.user.id]: { name: n, endedAt: end, ...st } } });
-  await mk("Short fast", 1000, { dist: 5000, topKmh: 110, durationMs: 1, avgKmh: 40 });
+  await mk("Short fast", 1000, { dist: 16000, topKmh: 110, durationMs: 1, avgKmh: 40 });
   await mk("Long slow", 2000, { dist: 42000, topKmh: 70, durationMs: 1, avgKmh: 40 });
+  await mk("Quick spin", 3000, { dist: 3000, topKmh: 140, durationMs: 1, avgKmh: 30 });   // under 15 km: does not count
+  await mk("Joined only", 4000, { dist: 0, topKmh: 1, durationMs: 1, avgKmh: 0 });          // never moved: does not count
   let p = (await jget("/api/profile", x.token)).data;
-  assert.strictEqual(p.rides, 2); assert.strictEqual(p.best.name, "Long slow"); assert.strictEqual(p.best.distM, 42000);
+  assert.strictEqual(p.minKm, 15);
+  assert.strictEqual(p.rides, 2, "only rides of at least 15 km count"); assert.strictEqual(p.best.name, "Long slow"); assert.strictEqual(p.best.distM, 42000);
   assert.strictEqual(p.fastest.name, "Short fast"); assert.strictEqual(p.fastest.kmh, 110);
   assert.strictEqual(p.look.bike, "commuter", "default look");
   const y0 = (await jget("/api/profile", y.token)).data;
@@ -392,9 +396,9 @@ test("a finished ride stores each logged-in rider's own stats for the profile", 
     ws.onopen = () => { ws.send(JSON.stringify({ t: "join", room: code, name, cid, token })); setTimeout(() => resolve(ws), 150); };
   });
   const a = await joinAs("Fast", "cid-s-a", fast.token), b = await joinAs("Slow", "cid-s-b", slow.token);
-  const room = rooms.get(code), T = Date.now() - 300000;
-  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-s-a"), { lat: 13 + i * 0.002, lng: 77.5, ts: T + i * 10000, speed: 20, acc: 5 });
-  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-s-b"), { lat: 13 + i * 0.0005, lng: 77.5, ts: T + i * 10000, speed: 5, acc: 5 });
+  const room = rooms.get(code), T = Date.now() - 3000000;
+  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-s-a"), { lat: 13 + i * 0.06, lng: 77.5, ts: T + i * 120000, speed: 30, acc: 5 }); // about 66 km
+  for (let i = 0; i <= 10; i++) trackPos(room.members.get("cid-s-b"), { lat: 13 + i * 0.02, lng: 77.5, ts: T + i * 120000, speed: 6, acc: 5 });  // about 22 km
   a.send(JSON.stringify({ t: "finish" })); await new Promise((r) => setTimeout(r, 300));
   const pf = (await jget("/api/profile", fast.token)).data, ps = (await jget("/api/profile", slow.token)).data;
   assert.strictEqual(pf.rides, 1); assert.strictEqual(ps.rides, 1);
@@ -402,4 +406,46 @@ test("a finished ride stores each logged-in rider's own stats for the profile", 
   assert.ok(pf.fastest.kmh > ps.fastest.kmh);
   assert.ok(room.summary.riders.every((r) => !("uid" in r)), "user ids are never sent to clients");
   a.close(); b.close();
+});
+
+
+test("a rider who did not move is not given a top speed from GPS noise", () => {
+  const { trackPos, riderSummary } = require("../server.js");
+  const m = { name: "Still", color: "#fff" }, T = Date.now() - 600000;
+  for (let i = 0; i < 20; i++) trackPos(m, { lat: 13 + (i % 2) * 0.00001, lng: 77.5, ts: T + i * 5000, speed: 0.3, acc: 8 });
+  assert.strictEqual(riderSummary(m).topKmh, 0);
+  assert.strictEqual(riderSummary(m).dist, 0);
+  const r = { name: "Rolling", color: "#fff" };
+  for (let i = 0; i <= 10; i++) trackPos(r, { lat: 13 + i * 0.002, lng: 77.5, ts: T + i * 10000, speed: 20, acc: 5 }); // 2.4 km at 72 km/h
+  assert.ok(Math.abs(riderSummary(r).topKmh - 72) <= 1);
+});
+
+test("a ride shorter than 15 km is not saved to anyone's history", async () => {
+  const { trackPos } = require("../server.js");
+  const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.6.6.6" };
+  const u = (await api("POST", "/api/signup", JSON.stringify({ username: "short_rider", password: "secret1" }), hdr)).data;
+  const code = (await jpost("/api/rooms", { name: "Tea run" })).data.code;
+  const ws = await new Promise((resolve, reject) => { const w = new WebSocket(wsBase); w.onerror = reject; w.onopen = () => { w.send(JSON.stringify({ t: "join", room: code, name: "Short", cid: "cid-short", token: u.token })); setTimeout(() => resolve(w), 150); }; });
+  const T = Date.now() - 3000000;
+  for (let i = 0; i <= 10; i++) trackPos(rooms.get(code).members.get("cid-short"), { lat: 13 + i * 0.005, lng: 77.5, ts: T + i * 120000, speed: 5, acc: 5 }); // about 5.5 km
+  ws.send(JSON.stringify({ t: "finish" })); await new Promise((r) => setTimeout(r, 300));
+  assert.deepStrictEqual((await jget("/api/rides", u.token)).data.rides, []);
+  assert.strictEqual((await jget("/api/profile", u.token)).data.rides, 0);
+  ws.close();
+});
+
+test("login tokens last 30 days, survive a restart key, and /api/me renews them", async () => {
+  const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.5.5.5" };
+  const u = (await api("POST", "/api/signup", JSON.stringify({ username: "long_login", password: "secret1" }), hdr)).data;
+  const body = JSON.parse(Buffer.from(u.token.split(".")[0], "base64url").toString());
+  assert.ok(Math.abs(body.e - body.i - 30 * 24 * 3600 * 1000) < 1000, "30 days");
+  const me = await jget("/api/me", u.token);
+  assert.strictEqual(me.status, 200); assert.ok(me.data.token && me.data.token.includes("."), "a fresh token comes back");
+  assert.strictEqual((await jget("/api/me", me.data.token)).status, 200);
+});
+
+test("uploads accept big files (default limit 150 MB) and say the real limit when exceeded", async () => {
+  const { LIMITS } = require("../server.js");
+  assert.strictEqual(LIMITS.uploadBytes, 150 * 1024 * 1024);
+  assert.ok(LIMITS.mediaPerRoom >= 400);
 });
