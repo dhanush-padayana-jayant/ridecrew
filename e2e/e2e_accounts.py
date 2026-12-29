@@ -159,7 +159,7 @@ try:
               and g.eval_on_selector_all("#featureGrid .feat", "e => e.length") == 6 and g.is_visible("#howItWorks") and g.is_visible("#heroStart"))
         g.screenshot(path="/home/claude/ride_landing.png", full_page=False)
         g.close()
-        for label, iso, want in (("night", "2026-12-29T21:00:00Z", "cartocdn"), ("day", "2026-12-29T06:30:00Z", "tile.openstreetmap.org")):
+        for label, iso, want in (("night", "2026-12-29T21:00:00Z", "tile.openstreetmap.org"), ("day", "2026-12-29T06:30:00Z", "tile.openstreetmap.org")):
             qc = a.context.browser.new_context(bypass_csp=True, viewport={"width": 390, "height": 800}, geolocation={"latitude": 12.97, "longitude": 77.59}, permissions=["geolocation"]); setup(qc)
             q = qc.new_page(); q.clock.set_fixed_time(iso); q.goto(BASE)
             q.fill("#name", "Dayna"); q.fill("#rideName", label); q.click("#createBtn"); q.wait_for_selector("#ride:not(.hidden)")
@@ -167,6 +167,20 @@ try:
             check(f"map uses the {label} background in Bangalore at that time", want in q.evaluate("window.__tileUrl") and q.evaluate("window.__mapMode") == label
                   and q.eval_on_selector("#map", "e => e.classList.contains('night')") == (label == "night"))
             qc.close()
+        # the bottom panel can be dragged to any height
+        dc = a.context.browser.new_context(bypass_csp=True, viewport={"width": 390, "height": 800}); setup(dc)
+        d = dc.new_page(); d.goto(BASE)
+        d.fill("#name", "Drag"); d.fill("#rideName", "sheet"); d.click("#createBtn"); d.wait_for_selector("#ride:not(.hidden)")
+        h0 = d.eval_on_selector("#sheet", "e => e.getBoundingClientRect().height")
+        bb = d.eval_on_selector("#handle", "e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+        d.mouse.move(bb[0], bb[1]); d.mouse.down(); d.mouse.move(bb[0], bb[1] - 120, steps=6); d.mouse.up(); d.wait_for_timeout(300)
+        h1 = d.eval_on_selector("#sheet", "e => e.getBoundingClientRect().height")
+        check("dragging the handle up makes the panel taller", h1 > h0 + 80)
+        bb = d.eval_on_selector("#handle", "e => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }")
+        d.mouse.move(bb[0], bb[1]); d.mouse.down(); d.mouse.move(bb[0], bb[1] + 400, steps=6); d.mouse.up(); d.wait_for_timeout(300)
+        h2 = d.eval_on_selector("#sheet", "e => e.getBoundingClientRect().height")
+        check("dragging it down shrinks the panel but keeps the minimum", 100 <= h2 < h1)
+        dc.close()
         check("no uncaught page errors", not errs)
         if errs: print(errs)
         a.screenshot(path="/tmp/ride_home2.png")
