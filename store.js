@@ -19,6 +19,7 @@
  *   listRideStats(userId) -> [stat]   one entry per ride the user took part in ({} for rides saved without stats)
  *   setLook(userId, look)             the rider's customised character   (ride history, kept for good)
  *   listRides(userId) -> [ride]   newest first, at most 100;  getRide(id, userId) -> ride | null (null if not a member)
+ *   deleteUser(userId)                 removes the account, friendships, ride history and uploaded media
  *   sweepMedia() -> number deleted             removes items older than the TTL
  */
 const fs = require("fs");
@@ -100,6 +101,15 @@ function localStore({ dataDir, uploadDir }) {
         .map((r) => ({ ...r, stat: (r.memberStats && r.memberStats[userId]) || null }));
     },
     async getRide(id, userId) { return db.rides.find((r) => r.id === id && r.userIds.includes(userId)) || null; },
+    async deleteUser(id) {
+      for (const m of db.media.filter((x) => x.uploader === id)) await fs.promises.rm(mediaPath(m), { force: true });
+      db.media = db.media.filter((m) => m.uploader !== id);
+      db.friendships = db.friendships.filter((f) => f.requester !== id && f.addressee !== id);
+      for (const r of db.rides) { r.userIds = r.userIds.filter((u) => u !== id); if (r.memberStats) delete r.memberStats[id]; }
+      db.rides = db.rides.filter((r) => r.userIds.length);
+      db.users = db.users.filter((u) => u.id !== id);
+      save();
+    },
     async sweepMedia() {
       const old = db.media.filter((m) => !alive(m));
       for (const m of old) await fs.promises.rm(mediaPath(m), { force: true });
@@ -211,6 +221,22 @@ function supabaseStore({ url, key, bucket = "ride-media" }) {
       if (!mem.length) return null;
       const rows = await rest("GET", "rides", `id=eq.${enc(id)}&select=*&limit=1`);
       return rows[0] ? ride(rows[0]) : null;
+    },
+    async deleteUser(id) {
+      const mine = await rest("GET", "media", `uploader=eq.${enc(id)}&select=*`);
+      for (let i = 0; i < mine.length; i += 100) {
+        await fetch(`${base}/storage/v1/object/${bucket}`, {
+          method: "DELETE", headers: { ...auth, "Content-Type": "application/json" },
+          body: JSON.stringify({ prefixes: mine.slice(i, i + 100).map((r) => `${r.room}/${r.id}.${r.ext}`) }),
+        });
+      }
+      await rest("DELETE", "media", `uploader=eq.${enc(id)}`);
+      const rideIds = (await rest("GET", "ride_members", `user_id=eq.${enc(id)}&select=ride_id&limit=5000`)).map((x) => x.ride_id);
+      await rest("DELETE", "users", `id=eq.${enc(id)}`); // friendships and ride_members go with it (on delete cascade)
+      for (const rid of rideIds) { // a ride nobody belongs to any more is removed too
+        const left = await rest("GET", "ride_members", `ride_id=eq.${enc(rid)}&select=ride_id&limit=1`);
+        if (!left.length) await rest("DELETE", "rides", `id=eq.${enc(rid)}`);
+      }
     },
     async sweepMedia() {
       const old = await rest("DELETE", "media", `created_at=lt.${cutoff()}`, undefined, "return=representation");

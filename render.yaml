@@ -13,3 +13,9 @@ services:
         sync: false
       - key: SUPABASE_SERVICE_KEY
         sync: false
+      - key: CONTACT_EMAIL       # shown in the privacy policy (Play Store requires a contact)
+        sync: false
+      - key: ANDROID_PACKAGE     # Play Store app package name, for /.well-known/assetlinks.json
+        sync: false
+      - key: ANDROID_SHA256      # Play app signing certificate fingerprint(s), comma separated
+        sync: false

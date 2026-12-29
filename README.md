@@ -94,3 +94,8 @@ Riders who connect Spotify have their current track shown under their name for e
 2. Under the app's **User Management**, add the name and Spotify email of each friend who will connect. Spotify's Development Mode allows only a handful of users (about five at the time of writing).
 3. Set `SPOTIFY_CLIENT_ID` in Render to the app's Client ID (the Client ID is public; there is no secret in this app).
 4. Riders tap **Connect Spotify** in the ride. It updates about every 8 seconds while the app is open on screen; a phone pauses web pages in the background, so it can lag when the screen is off.
+
+
+## Security, privacy and the Play Store
+- **Security and privacy**: see [SECURITY.md](SECURITY.md) (login lockout, rate limits, headers, WebSocket origin check, delete account, download my data). Pages: `/privacy`, `/terms`, `/delete-account`.
+- **Google Play**: see [android/PLAY_STORE.md](android/PLAY_STORE.md) for the step by step guide, the Bubblewrap config and the store images. New settings: `CONTACT_EMAIL`, `ANDROID_PACKAGE`, `ANDROID_SHA256`.

@@ -170,21 +170,56 @@ function verifyToken(tok) {
   if (sig.length !== good.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
   try { const p = JSON.parse(Buffer.from(body, "base64url").toString()); return p.e > Date.now() ? p.u : null; } catch { return null; }
 }
-const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 64).toString("hex");
+const scryptAsync = (pw, salt) => new Promise((resolve, reject) =>
+  crypto.scrypt(pw, salt, 64, (e, k) => (e ? reject(e) : resolve(k.toString("hex"))))); // async: hashing must not freeze the whole server
+const hashPw = scryptAsync;
+const DUMMY_SALT = crypto.randomBytes(16).toString("hex");
 const publicUser = (u) => ({ id: u.id, username: u.username, displayName: u.displayName });
 const bearer = (req) => (/^Bearer (.+)$/.exec(req.headers.authorization || "") || [])[1];
 async function authedUser(req) {
   const uid = verifyToken(bearer(req));
   return uid ? store.getUserById(uid) : null;
 }
-const attempts = new Map(); // ip -> [timestamps] for signup/login throttling
-function throttled(req) {
-  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].trim();
-  const now = Date.now(), list = (attempts.get(ip) || []).filter((t) => now - t < 60000);
-  list.push(now); attempts.set(ip, list);
-  return list.length > 12;
+// ---------- abuse protection ----------
+/** The caller's address (first X-Forwarded-For entry behind Render's proxy). A forged header can dodge the per-address limits,
+ *  which is why the per-account lockout and per-account limits below do not depend on it. */
+const clientIp = (req) => {
+  const xff = String(req.headers["x-forwarded-for"] || "").split(",")[0].trim();
+  return (xff || req.socket.remoteAddress || "").slice(0, 64);
+};
+/** Sliding-window limiter: allow(key) is false once `max` hits happened within `ms`. */
+function limiter(max, ms) {
+  const hits = new Map();
+  const t = setInterval(() => { const now = Date.now(); for (const [k, v] of hits) if (!v.some((x) => now - x < ms)) hits.delete(k); }, 60000);
+  t.unref();
+  return (key) => {
+    const now = Date.now(), list = (hits.get(key) || []).filter((x) => now - x < ms);
+    list.push(now); hits.set(key, list);
+    return list.length <= max;
+  };
 }
-setInterval(() => { const now = Date.now(); for (const [k, v] of attempts) if (!v.some((t) => now - t < 60000)) attempts.delete(k); }, 60000).unref();
+const authLimit = limiter(12, 60 * 1000);          // login + signup attempts per address per minute
+const signupLimit = limiter(10, 3600 * 1000);      // new accounts per address per hour
+const apiLimit = limiter(300, 60 * 1000);          // all API calls per address per minute
+const lookupLimit = limiter(40, 60 * 1000);        // ride-code lookups per address per minute (stops code guessing)
+const friendLimit = limiter(30, 3600 * 1000);      // friend requests per account per hour
+const deleteLimit = limiter(5, 3600 * 1000);
+const socketCount = new Map();                     // address -> open sockets
+const MAX_SOCKETS_PER_IP = 30;
+// A name that fails to log in 8 times is locked for 15 minutes, whoever is asking, so passwords cannot be guessed at scale.
+const failures = new Map();
+const LOCK_AFTER = 8, LOCK_MS = 15 * 60 * 1000;
+const isLocked = (name) => { const f = failures.get(name); return !!f && f.n >= LOCK_AFTER && Date.now() - f.t < LOCK_MS; };
+const noteFailure = (name) => { const f = failures.get(name); const now = Date.now(); failures.set(name, !f || now - f.t > LOCK_MS ? { n: 1, t: now } : { n: f.n + 1, t: now }); };
+setInterval(() => { const now = Date.now(); for (const [k, v] of failures) if (now - v.t > LOCK_MS) failures.delete(k); }, 60000).unref();
+const COMMON_PASSWORDS = new Set(["password", "password1", "password123", "12345678", "123456789", "1234567890", "qwerty123", "qwertyuiop", "iloveyou", "11111111", "00000000", "abcd1234", "abc12345", "admin123", "welcome1", "letmein1", "dragon123", "monkey123", "football1", "passw0rd", "ridecrew", "ridecrew1", "bikerider", "motorcycle"]);
+function weakPassword(pw, username) {
+  if (pw.length < 8) return "Password must be at least 8 characters.";
+  if (pw.length > 100) return "Password must be at most 100 characters.";
+  const low = pw.toLowerCase();
+  if (COMMON_PASSWORDS.has(low) || low === username || /^(.)\1+$/.test(pw)) return "That password is too easy to guess. Pick something less common.";
+  return "";
+}
 
 /** uid -> Set of sockets, for friend invites and friend-list refreshes */
 const userSockets = new Map();
@@ -555,30 +590,74 @@ async function handleMediaGet(req, res, url, roomCode, id) {
   out.body.pipe(res);
 }
 
+
+/** Everything RideCrew keeps about one account, for "Download my data". */
+async function exportAccount(me) {
+  const rows = await store.listFriendships(me.id);
+  const friends = [];
+  for (const f of rows) {
+    const o = await store.getUserById(f.requester === me.id ? f.addressee : f.requester);
+    if (o) friends.push({ username: o.username, displayName: o.displayName, status: f.status === "accepted" ? "friends" : f.requester === me.id ? "request sent" : "request received" });
+  }
+  const rides = await store.listRides(me.id);
+  const media = await store.listMedia({ uploader: me.id });
+  return {
+    exportedAt: new Date().toISOString(),
+    account: { username: me.username, displayName: me.displayName, look: me.look || null },
+    friends,
+    rides: rides.map((r) => ({ id: r.id, name: r.name, startedAt: r.startedAt, endedAt: r.endedAt, yourStats: r.stat || null, riders: (r.summary && r.summary.riders || []).map((x) => x.name) })),
+    sharedMediaStillStored: media.map((m) => ({ id: m.id, kind: m.kind, uploadedAt: new Date(m.createdAt).toISOString() })),
+    note: "Live locations are never stored. Shared photos and videos are deleted automatically after 24 hours.",
+  };
+}
+/** Removes the account and what hangs off it: friendships, ride history, shared media. Open sockets are closed. */
+async function deleteAccount(me) {
+  await store.deleteUser(me.id);
+  for (const ws of userSockets.get(me.id) || []) { try { ws.destroy(); } catch { /* already closed */ } }
+  userSockets.delete(me.id);
+}
+
 // ---------- accounts and friends API ----------
 async function handleAccountApi(req, res, p) {
   if (req.method === "POST" && (p === "/api/signup" || p === "/api/login")) {
-    if (throttled(req)) return json(res, 429, { error: "Too many attempts. Wait a minute and try again." });
+    if (!authLimit(clientIp(req))) return json(res, 429, { error: "Too many attempts. Wait a minute and try again." });
     const body = await readJson(req);
     const raw = String(body.username || "").trim();
     const username = raw.toLowerCase();
     const password = String(body.password || "");
     if (!/^[a-z0-9_]{3,20}$/.test(username)) return json(res, 400, { error: "Username: 3 to 20 letters, numbers or underscores." });
-    if (password.length < 6 || password.length > 100) return json(res, 400, { error: "Password must be 6 to 100 characters." });
     if (p === "/api/signup") {
+      if (!signupLimit(clientIp(req))) return json(res, 429, { error: "Too many new accounts from here. Try again later." });
+      const bad = weakPassword(password, username);
+      if (bad) return json(res, 400, { error: bad });
       const salt = crypto.randomBytes(16).toString("hex");
-      const user = await store.createUser({ username, displayName: clean(raw, 24) || username, salt, hash: hashPw(password, salt) });
+      const user = await store.createUser({ username, displayName: clean(raw, 24) || username, salt, hash: await hashPw(password, salt) });
       if (!user) return json(res, 409, { error: "That username is taken." });
       return json(res, 201, { token: signToken(user.id), user: publicUser(user) });
     }
+    if (password.length < 1 || password.length > 100) return json(res, 400, { error: "Wrong username or password." });
+    if (isLocked(username)) return json(res, 429, { error: "Too many wrong passwords for this account. Try again in 15 minutes." });
     const user = await store.getUserByName(username);
-    const ok = user && crypto.timingSafeEqual(Buffer.from(hashPw(password, user.salt)), Buffer.from(user.hash));
-    if (!ok) return json(res, 401, { error: "Wrong username or password." });
+    // hash even when the user does not exist, so the response time does not reveal which usernames are real
+    const got = Buffer.from(await hashPw(password, user ? user.salt : DUMMY_SALT));
+    const ok = user && got.length === Buffer.byteLength(user.hash) && crypto.timingSafeEqual(got, Buffer.from(user.hash));
+    if (!ok) { noteFailure(username); return json(res, 401, { error: "Wrong username or password." }); }
+    failures.delete(username);
     return json(res, 200, { token: signToken(user.id), user: publicUser(user) });
   }
   const me = await authedUser(req);
   if (!me) return json(res, 401, { error: "Please log in." });
   if (req.method === "GET" && p === "/api/me") return json(res, 200, { user: publicUser(me), token: signToken(me.id) }); // every open renews the 30 days
+
+  if (req.method === "GET" && p === "/api/account/export") return json(res, 200, await exportAccount(me));
+  if (req.method === "POST" && p === "/api/account/delete") {
+    if (!deleteLimit(me.id)) return json(res, 429, { error: "Too many tries. Wait an hour." });
+    const body = await readJson(req);
+    const got = Buffer.from(await hashPw(String(body.password || ""), me.salt));
+    if (got.length !== Buffer.byteLength(me.hash) || !crypto.timingSafeEqual(got, Buffer.from(me.hash))) return json(res, 403, { error: "Wrong password." });
+    await deleteAccount(me);
+    return json(res, 200, { deleted: true });
+  }
 
   if (req.method === "GET" && p === "/api/friends") {
     const rows = await store.listFriendships(me.id);
@@ -597,6 +676,7 @@ async function handleAccountApi(req, res, p) {
   if (req.method === "POST" && p === "/api/friends/request") {
     const body = await readJson(req);
     const target = await store.getUserByName(String(body.username || "").trim().toLowerCase());
+    if (!friendLimit(me.id)) return json(res, 429, { error: "You have sent a lot of requests. Try again later." });
     if (!target) return json(res, 404, { error: "No rider with that username." });
     if (target.id === me.id) return json(res, 400, { error: "That is you." });
     const existing = await store.getFriendship(me.id, target.id);
@@ -671,19 +751,48 @@ async function handleAccountApi(req, res, p) {
   return json(res, 404, { error: "Not found" });
 }
 
+/** Digital Asset Links: lets the Play Store app (a Trusted Web Activity) open this site full screen, and nobody else's app.
+ *  Set ANDROID_PACKAGE (e.g. com.yourname.ridecrew) and ANDROID_SHA256 (the signing certificate fingerprint(s), comma separated). */
+function assetLinks() {
+  const pkg = process.env.ANDROID_PACKAGE, prints = String(process.env.ANDROID_SHA256 || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!pkg || !prints.length) return [];
+  return [{ relation: ["delegate_permission/common.handle_all_urls"], target: { namespace: "android_app", package_name: pkg, sha256_cert_fingerprints: prints } }];
+}
+/** Privacy policy, terms and the account-deletion page: static files with the contact address filled in. */
+function servePage(res, name) {
+  fs.readFile(path.join(PUBLIC_DIR, name), "utf8", (err, html) => {
+    if (err) { res.writeHead(404); return res.end("Not found"); }
+    const mail = (process.env.CONTACT_EMAIL || "").replace(/[<>&"']/g, "");
+    html = html.replace(/\{\{CONTACT\}\}/g, mail ? `<a href="mailto:${mail}">${mail}</a>` : "the contact address on our Google Play listing");
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" });
+    res.end(html);
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
   const p = decodeURIComponent(url.pathname);
-  res.setHeader("Permissions-Policy", "geolocation=(self), microphone=(self), camera=(self)");
+  res.setHeader("Permissions-Policy", "geolocation=(self), microphone=(self), camera=(self), payment=(), usb=(), bluetooth=()");
   res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
   res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
   res.setHeader("Content-Security-Policy",
     "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; " +
-    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://*.mzstatic.com https://unpkg.com; media-src 'self' blob:; " +
-    "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org https://photon.komoot.io https://itunes.apple.com https://accounts.spotify.com https://api.spotify.com https://router.project-osrm.org; manifest-src 'self'; frame-ancestors 'none'");
+    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.mzstatic.com https://unpkg.com; media-src 'self' blob:; " +
+    "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org https://photon.komoot.io https://itunes.apple.com https://accounts.spotify.com https://api.spotify.com https://router.project-osrm.org; " +
+    "manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+  if (p.startsWith("/api/")) {
+    res.setHeader("Cache-Control", "no-store");
+    if (!apiLimit(clientIp(req))) { res.setHeader("Retry-After", "60"); return json(res, 429, { error: "Too many requests. Slow down." }); }
+  }
   try {
     if (p === "/api/config") return json(res, 200, { spotifyClientId: process.env.SPOTIFY_CLIENT_ID || "" });
     if (p === "/health") return json(res, 200, { status: "ok", rooms: rooms.size, storage: store.kind });
+    if (req.method === "GET" && p === "/.well-known/assetlinks.json") return json(res, 200, assetLinks());
+    if (req.method === "GET" && (p === "/privacy" || p === "/terms" || p === "/delete-account")) return servePage(res, p.slice(1) + ".html");
 
     if (req.method === "POST" && p === "/api/rooms") {
       const body = await readJson(req);
@@ -692,6 +801,7 @@ const server = http.createServer(async (req, res) => {
     }
     let m = /^\/api\/rooms\/([A-Za-z0-9]{4,8})$/.exec(p);
     if (req.method === "GET" && m) {
+      if (!lookupLimit(clientIp(req))) return json(res, 429, { error: "Too many lookups. Wait a minute." });
       const room = rooms.get(m[1].toUpperCase());
       return room ? json(res, 200, { ...publicRoom(room), riders: room.members.size }) : json(res, 404, { error: "Room not found" });
     }
@@ -724,6 +834,18 @@ const server = http.createServer(async (req, res) => {
 
 server.on("upgrade", (req, socket) => {
   if (new URL(req.url, "http://x").pathname !== "/ws") return socket.destroy();
+  // Browsers always send Origin: refuse sockets opened by a page on another site (cross-site WebSocket hijacking).
+  const origin = req.headers.origin;
+  if (origin) {
+    let host = "";
+    try { host = new URL(origin).host; } catch { /* malformed */ }
+    if (host !== req.headers.host) { socket.end("HTTP/1.1 403 Forbidden\r\n\r\n"); return; }
+  }
+  const ip = clientIp(req);
+  const open = socketCount.get(ip) || 0;
+  if (open >= MAX_SOCKETS_PER_IP) { socket.end("HTTP/1.1 429 Too Many Requests\r\n\r\n"); return; }
+  socketCount.set(ip, open + 1);
+  socket.on("close", () => { const n = (socketCount.get(ip) || 1) - 1; if (n > 0) socketCount.set(ip, n); else socketCount.delete(ip); });
   const ws = acceptUpgrade(req, socket);
   if (ws) handleSocket(ws);
 });
