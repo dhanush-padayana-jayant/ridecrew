@@ -587,7 +587,7 @@ async function handleAccountApi(req, res, p) {
       const otherId = f.requester === me.id ? f.addressee : f.requester;
       const o = await store.getUserById(otherId);
       if (!o) continue;
-      const entry = { id: f.id, userId: o.id, username: o.username, displayName: o.displayName };
+      const entry = { id: f.id, userId: o.id, username: o.username, displayName: o.displayName, avatar: ITEMS.cleanAvatar(o.look && o.look.avatar) };
       if (f.status === "accepted") out.friends.push({ ...entry, online: userSockets.has(o.id) });
       else if (f.addressee === me.id) out.incoming.push(entry);
       else out.outgoing.push(entry);
