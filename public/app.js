@@ -12,6 +12,7 @@
   const cid = store.get("rc_cid") || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
   store.set("rc_cid", cid);
 
+  const FIRST_QS = location.search; // the address as first loaded (a Spotify login returns here with ?code=)
   const S = {
     ws: null, you: null, room: null, name: "", members: new Map(), media: [], call: new Set(),
     map: null, markers: new Map(), destMarker: null, pickMode: false, watchId: null, sharing: true,
@@ -314,6 +315,70 @@
     } catch { if (seq === songSeq) $("songResults").textContent = ""; }
   }, 300);
   $("songInput").addEventListener("input", searchSongs);
+
+
+  // ---------- Spotify: what you are playing shows under your name ----------
+  // Log in with Spotify (PKCE, no secret on this site). While you are in a ride the app reads "currently playing"
+  // every few seconds and shares it with the group. Needs SPOTIFY_CLIENT_ID on the server; read-only, it never controls playback.
+  const SP = { id: "", redirect: location.origin + "/", last: null, timer: null, qs: FIRST_QS };
+  const spTok = () => { try { return JSON.parse(localStorage.getItem("rc_spotify") || "null"); } catch { return null; } };
+  const spSave = (t) => { try { t ? localStorage.setItem("rc_spotify", JSON.stringify(t)) : localStorage.removeItem("rc_spotify"); } catch { /* private mode */ } };
+  const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  async function spTokenCall(params) {
+    const r = await fetch("https://accounts.spotify.com/api/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ client_id: SP.id, ...params }) });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error_description || d.error || "Spotify login failed");
+    return d;
+  }
+  async function spConnect() {
+    const verifier = b64u(crypto.getRandomValues(new Uint8Array(48))), state = b64u(crypto.getRandomValues(new Uint8Array(12)));
+    const challenge = b64u(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+    sessionStorage.setItem("rc_sp_verifier", verifier); sessionStorage.setItem("rc_sp_state", state);
+    location.href = "https://accounts.spotify.com/authorize?" + new URLSearchParams({ client_id: SP.id, response_type: "code", redirect_uri: SP.redirect, scope: "user-read-currently-playing user-read-playback-state", code_challenge_method: "S256", code_challenge: challenge, state });
+  }
+  async function spFinishLogin() {
+    const q = new URLSearchParams(SP.qs);
+    if (!q.has("code") && !q.get("error")) return;
+    const okState = q.get("state") && q.get("state") === sessionStorage.getItem("rc_sp_state"), code = q.get("code"), verifier = sessionStorage.getItem("rc_sp_verifier");
+    if (location.search) history.replaceState(null, "", location.pathname);
+    if (!okState || !code || !verifier) return;
+    try {
+      const d = await spTokenCall({ grant_type: "authorization_code", code, redirect_uri: SP.redirect, code_verifier: verifier });
+      spSave({ access: d.access_token, refresh: d.refresh_token, exp: Date.now() + d.expires_in * 1000 - 60000 });
+      showStatus("Spotify connected", 2500);
+    } catch (e) { showStatus(e.message, 5000); }
+  }
+  async function spAccess() {
+    const t = spTok(); if (!t) return null;
+    if (Date.now() < t.exp) return t.access;
+    try {
+      const d = await spTokenCall({ grant_type: "refresh_token", refresh_token: t.refresh });
+      const n = { access: d.access_token, refresh: d.refresh_token || t.refresh, exp: Date.now() + d.expires_in * 1000 - 60000 }; spSave(n); return n.access;
+    } catch { spSave(null); spUi(); return null; }
+  }
+  async function spPoll() {
+    if (!spTok() || document.hidden || !S.ws || S.ws.readyState !== 1) return;
+    const token = await spAccess(); if (!token) return;
+    let text = "";
+    try {
+      const r = await fetch("https://api.spotify.com/v1/me/player/currently-playing", { headers: { Authorization: "Bearer " + token } });
+      if (r.status === 403) { $("spotifyNote").textContent = "Spotify says this account is not on the app's allowed-users list."; return; }
+      if (r.status === 401) { spSave(null); spUi(); return; }
+      if (r.status === 429) return;
+      if (r.status === 200) { const d = await r.json(); if (d && d.is_playing && d.item && d.currently_playing_type === "track") text = `${d.item.name} – ${(d.item.artists || []).map((x) => x.name).join(", ")}`.slice(0, 80); }
+      $("spotifyNote").textContent = text ? "Sharing: " + text : "Nothing playing right now";
+    } catch { return; }
+    if (text !== SP.last) { SP.last = text; send({ t: "song", text }); $("songInput").value = text; }
+  }
+  function spUi() {
+    const on = !!spTok();
+    $("spotifyRow").classList.toggle("hidden", !SP.id);
+    $("spotifyBtn").textContent = on ? "✓ Spotify connected · Disconnect" : "🟢 Connect Spotify";
+    $("spotifyBtn").classList.toggle("on", on);
+    if (!on) $("spotifyNote").textContent = SP.id ? "Shows what you play under your name." : "";
+    clearInterval(SP.timer); SP.timer = on ? setInterval(spPoll, 8000) : null; if (on) spPoll();
+  }
+  $("spotifyBtn").onclick = () => { if (spTok()) { spSave(null); SP.last = null; spUi(); } else spConnect(); };
+  fetch("/api/config").then((r) => r.json()).then(async (c) => { SP.id = c.spotifyClientId || ""; if (SP.id) await spFinishLogin(); spUi(); }).catch(() => {});
 
   // destination modal
   const openDest = () => { $("destModal").classList.remove("hidden"); setTimeout(() => $("destQuery").focus(), 50); };

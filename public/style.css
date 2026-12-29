@@ -247,3 +247,8 @@ input:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px rgb
 .pl-pin { font-size:18px; }
 .pl-km { color:var(--accent); font-size:12px; font-weight:700; white-space:nowrap; }
 .song-art { width:40px; height:40px; border-radius:8px; background:var(--card); object-fit:cover; flex:none; }
+
+.spotify-row { display:flex; gap:10px; align-items:center; margin:-2px 0 10px; }
+.spotify-row .hint { margin:0; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.spot-btn { width:auto !important; min-height:38px; padding:6px 12px; font-size:14px; border-color:#1db954; color:#7ef0a6; background:#0d2a1a; }
+.spot-btn.on { background:#1db954; color:#04210f; font-weight:700; }
