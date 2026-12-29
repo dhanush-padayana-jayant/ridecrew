@@ -20,11 +20,19 @@ OSRM_MOCK = {"code": "Ok", "routes": [{"distance": 52000, "duration": 4200, "geo
     {"distance": 12000, "duration": 1000, "name": "Hill Road", "maneuver": {"type": "turn", "modifier": "left", "location": [77.65, 13.25]}},
     {"distance": 0, "duration": 0, "name": "", "maneuver": {"type": "arrive", "location": [77.68, 13.37]}}]}]}]}
 
+SEEN = []
 def setup(ctx):
     def route(r):
         u = r.request.url
         if u.endswith("leaflet.js"): r.fulfill(body=STUB, content_type="text/javascript")
         elif "leaflet.css" in u: r.fulfill(body="", content_type="text/css")
+        elif "photon.komoot.io" in u:
+            SEEN.append(u)
+            r.fulfill(json={"features": [{"geometry": {"coordinates": [77.68, 13.37]}, "properties": {"name": "Nandi Hills", "district": "Chikkaballapur", "state": "Karnataka", "country": "India"}},
+                                        {"geometry": {"coordinates": [77.70, 13.00]}, "properties": {"name": "Nandi Cafe", "street": "Old Madras Rd", "city": "Bengaluru", "state": "Karnataka", "country": "India"}}]},
+                      headers={"Access-Control-Allow-Origin": "*"})
+        elif "itunes.apple.com" in u:
+            r.fulfill(json={"results": [{"trackName": "Kesariya", "artistName": "Arijit Singh", "collectionName": "Brahmastra", "artworkUrl60": ""}]}, headers={"Access-Control-Allow-Origin": "*"})
         elif "nominatim" in u:
             r.fulfill(json=[{"display_name": "Nandi Hills, Karnataka, India", "lat": "13.37", "lon": "77.68"}],
                       headers={"Access-Control-Allow-Origin": "*"})
@@ -65,8 +73,19 @@ try:
         tags = r.eval_on_selector_all(".stub-marker .tag", "els => els.map(e => e.textContent)")
         check("markers carry rider names", sorted(tags) == ["Asha", "Ravi"])
 
-        a.click("#destBtn"); a.fill("#destQuery", "nandi"); a.click("#destSearch")
+        a.click("#destBtn"); a.type("#destQuery", "nandi", delay=60)
+        a.wait_for_selector("#destResults li.place")
+        check("place suggestions appear while typing, without pressing Search", a.eval_on_selector_all("#destResults li.place", "e => e.length") == 2)
+        check("suggestions are biased to where the rider is (Bengaluru), not a far country", any("lat=12.97" in u and "lon=77.59" in u for u in SEEN))
+        check("each suggestion shows its distance from me", "km" in a.inner_text("#destResults li.place >> nth=0"))
         a.click("#destResults li >> nth=0")
+        a.fill("#songInput", ""); a.type("#songInput", "kesar", delay=60)
+        a.wait_for_selector("#songResults li.place")
+        check("song suggestions appear while typing", "Kesariya" in a.inner_text("#songResults") and "Arijit Singh" in a.inner_text("#songResults"))
+        a.screenshot(path="/home/claude/ride_suggest.png")
+        a.click("#songResults li >> nth=0")
+        r.wait_for_function("document.getElementById('riderList').textContent.includes('Kesariya')")
+        check("picking a song shares it with the group", True)
         r.wait_for_function("document.getElementById('destLabel').textContent.includes('Nandi')")
         check("destination syncs to other rider", True)
         r.wait_for_function("document.getElementById('riderList').textContent.includes('to go')")
