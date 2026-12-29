@@ -40,7 +40,7 @@
     ["Kawasaki", "Ninja 300", "sport"], ["Kawasaki", "Ninja ZX-10R", "super"], ["Kawasaki", "Z900", "naked"], ["Kawasaki", "Versys 650", "tourer"],
     ["Ducati", "Panigale V4", "super"], ["Ducati", "Monster", "naked"], ["Ducati", "Scrambler Icon", "retro"], ["Ducati", "DesertX", "adv"],
     ["BMW Motorrad", "R 1250 GS", "adv"], ["BMW Motorrad", "S 1000 RR", "super"], ["BMW Motorrad", "R 18", "cruiser"],
-    ["Harley-Davidson", "Iron 883", "cruiser"], ["Harley-Davidson", "Fat Boy", "chopper"], ["Harley-Davidson", "Road King", "tourer"],
+    ["Harley-Davidson", "Iron 883", "cruiser"], ["Harley-Davidson", "Fat Boy", "chopper"], ["Harley-Davidson", "Road King", "tourer"], ["Harley-Davidson", "X440", "naked"],
     ["Triumph", "Speed Twin", "cafe"], ["Triumph", "Street Triple", "naked"], ["Triumph", "Tiger 900", "adv"],
     ["Suzuki", "Hayabusa", "super"], ["Suzuki", "Gixxer SF", "sport"], ["Suzuki", "Access 125", "scooter"],
     ["Vespa", "Primavera", "scooter"], ["Hero", "Splendor", "commuter"], ["Yezdi", "Roadster", "retro"],
