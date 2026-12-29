@@ -42,6 +42,7 @@ test("bigger catalog: many brands, unique ids per slot, and the first 16 unlocks
 test("the whole Royal Enfield range is there, including Scram 411/440, Guerrilla, Continental GT and Interceptor", () => {
   const re = R.ITEMS.bike.filter((b) => b.brand === "Royal Enfield").map((b) => b.name);
   for (const n of ["Bullet 350", "Classic 350", "Hunter 350", "Meteor 350", "Goan Classic 350", "Scram 411", "Scram 440", "Himalayan", "Guerrilla 450", "Interceptor 650", "Continental GT 650", "Super Meteor 650", "Shotgun 650", "Bear 650", "Classic 650", "Bullet 650"]) assert.ok(re.includes(n), n);
+  assert.ok(R.ITEMS.bike.some((b) => b.name === "X440"), "Harley-Davidson X440");
   assert.strictEqual(re.length, 16);
   assert.strictEqual(new Set(R.ITEMS.bike.map((b) => b.id)).size, R.ITEMS.bike.length);
 });
