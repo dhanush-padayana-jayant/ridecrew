@@ -69,6 +69,11 @@ const fake = http.createServer((req, res) => {
       if (req.method === "PATCH") { const hit = rows.filter(f); hit.forEach((r) => Object.assign(r, JSON.parse(body))); return send(204, null); }
       if (req.method === "DELETE") {
         const hit = rows.filter(f); tables[m[1]] = rows.filter((r) => !hit.includes(r));
+        if (m[1] === "users") { // the real tables say "on delete cascade"
+          const ids = new Set(hit.map((r) => r.id));
+          tables.friendships = tables.friendships.filter((x) => !ids.has(x.requester) && !ids.has(x.addressee));
+          tables.ride_members = tables.ride_members.filter((x) => !ids.has(x.user_id));
+        }
         return send(want ? 200 : 204, want ? hit : null);
       }
     }
@@ -169,4 +174,23 @@ test("profile data: per-ride stats are listed for the member and the look is sav
   assert.strictEqual((await st.getUserById(a.id)).look, null);
   await st.setLook(a.id, { bike: "sport", plateText: "HI" });
   assert.deepStrictEqual((await st.getUserById(a.id)).look, { bike: "sport", plateText: "HI" });
+});
+
+test("deleteUser removes the account, friendships, uploads and a ride nobody else was in", async () => {
+  const a = await st.createUser({ username: "gone_a", displayName: "A", salt: "s", hash: "h" });
+  const b = await st.createUser({ username: "stay_b", displayName: "B", salt: "s", hash: "h" });
+  await st.createFriendship(a.id, b.id);
+  await st.putMedia({ id: "bbbbbbbbbbbbbbbb", room: "GONE12", uploader: a.id, uploaderName: "A", kind: "image", mime: "image/png", ext: "png" }, Buffer.from("x"));
+  const solo = crypto.randomUUID(), shared = crypto.randomUUID();
+  await st.saveRide({ id: solo, code: "ABC234", name: "Solo", startedAt: 1, endedAt: 2, summary: { riders: [] }, userIds: [a.id] });
+  await st.saveRide({ id: shared, code: "ABC234", name: "Shared", startedAt: 1, endedAt: 2, summary: { riders: [] }, userIds: [a.id, b.id] });
+  await st.deleteUser(a.id);
+  assert.strictEqual(await st.getUserById(a.id), null);
+  assert.strictEqual((await st.listFriendships(b.id)).length, 0);
+  assert.strictEqual((await st.listMedia({ uploader: a.id })).length, 0);
+  assert.ok(!objects.has("GONE12/bbbbbbbbbbbbbbbb.png"), "uploaded file removed from storage");
+  assert.strictEqual(tables.rides.some((r) => r.id === solo), false, "solo ride removed");
+  assert.strictEqual(tables.rides.some((r) => r.id === shared), true, "shared ride stays for the other rider");
+  assert.strictEqual((await st.listRides(b.id)).some((r) => r.name === "Shared"), true);
+  assert.ok(await st.getUserById(b.id), "other accounts are untouched");
 });

@@ -190,15 +190,15 @@ const jpost = (url, body, token) => api("POST", url, JSON.stringify(body), { "Co
 const jget = (url, token) => api("GET", url, undefined, token ? { Authorization: "Bearer " + token } : {});
 
 test("signup, login, wrong password, duplicate and validation", async () => {
-  assert.strictEqual((await jpost("/api/signup", { username: "a", password: "secret1" })).status, 400);
+  assert.strictEqual((await jpost("/api/signup", { username: "a", password: "secret12" })).status, 400);
   assert.strictEqual((await jpost("/api/signup", { username: "asha_r", password: "123" })).status, 400);
-  const s = await jpost("/api/signup", { username: "Asha_R", password: "secret1" });
+  const s = await jpost("/api/signup", { username: "Asha_R", password: "secret12" });
   assert.strictEqual(s.status, 201);
   assert.strictEqual(s.data.user.username, "asha_r");
   assert.strictEqual(s.data.user.displayName, "Asha_R");
-  assert.strictEqual((await jpost("/api/signup", { username: "asha_r", password: "other12" })).status, 409);
+  assert.strictEqual((await jpost("/api/signup", { username: "asha_r", password: "other123" })).status, 409);
   assert.strictEqual((await jpost("/api/login", { username: "asha_r", password: "nope123" })).status, 401);
-  const l = await jpost("/api/login", { username: "ASHA_R", password: "secret1" });
+  const l = await jpost("/api/login", { username: "ASHA_R", password: "secret12" });
   assert.strictEqual(l.status, 200);
   assert.strictEqual((await jget("/api/me", l.data.token)).data.user.username, "asha_r");
   assert.strictEqual((await jget("/api/me", l.data.token + "x")).status, 401);
@@ -207,8 +207,8 @@ test("signup, login, wrong password, duplicate and validation", async () => {
 });
 
 test("friend requests, accept, invite to a ride, remove", async () => {
-  const a = (await jpost("/api/signup", { username: "fr_a", password: "secret1" })).data;
-  const b = (await jpost("/api/signup", { username: "fr_b", password: "secret1" })).data;
+  const a = (await jpost("/api/signup", { username: "fr_a", password: "secret12" })).data;
+  const b = (await jpost("/api/signup", { username: "fr_b", password: "secret12" })).data;
   assert.strictEqual((await jpost("/api/friends/request", { username: "nobody_here" }, a.token)).status, 404);
   assert.strictEqual((await jpost("/api/friends/request", { username: "fr_a" }, a.token)).status, 400);
   assert.strictEqual((await jpost("/api/friends/request", { username: "fr_b" }, a.token)).status, 201);
@@ -217,7 +217,7 @@ test("friend requests, accept, invite to a ride, remove", async () => {
   assert.strictEqual(fb.incoming.length, 1);
   assert.strictEqual((await jget("/api/friends", a.token)).data.outgoing.length, 1);
   // a stranger cannot respond to someone else's request
-  const c = (await jpost("/api/signup", { username: "fr_c", password: "secret1" })).data;
+  const c = (await jpost("/api/signup", { username: "fr_c", password: "secret12" })).data;
   assert.strictEqual((await jpost("/api/friends/respond", { id: fb.incoming[0].id, accept: true }, c.token)).status, 404);
   // inviting before accepting does nothing
   const room = (await jpost("/api/rooms", { name: "Dawn ride" })).data;
@@ -245,7 +245,7 @@ test("friend requests, accept, invite to a ride, remove", async () => {
 });
 
 test("media: download header, my-media list, and 24h expiry (shortened to 1.5 s here)", async () => {
-  const u = (await jpost("/api/signup", { username: "uploader1", password: "secret1" })).data;
+  const u = (await jpost("/api/signup", { username: "uploader1", password: "secret12" })).data;
   const code = (await jpost("/api/rooms", { name: "x" })).data.code;
   const r = await rider(code, "Up", "cid-up");
   const png = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
@@ -325,7 +325,7 @@ test("finishing a ride broadcasts per-rider and group stats, freezes them, and l
 
 test("ride history: saved for logged-in riders who took part, with name, riders and route; private to them", async () => {
   const { trackPos } = require("../server.js");
-  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret1" }), { "Content-Type": "application/json", "x-forwarded-for": "10.9.9.9" })).data.token;
+  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret12" }), { "Content-Type": "application/json", "x-forwarded-for": "10.9.9.9" })).data.token;
   const [ta, tb, tc] = [await su("hist_a"), await su("hist_b"), await su("hist_c")];
   assert.deepStrictEqual((await jget("/api/rides", ta)).data.rides, []);
   assert.strictEqual((await jget("/api/rides")).status, 401);
@@ -354,7 +354,7 @@ test("ride history: saved for logged-in riders who took part, with name, riders 
 
 test("profile: stats come from finished rides; items unlock one per ride; locked or unknown items are refused", async () => {
   const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.8.8.8" };
-  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret1" }), hdr)).data;
+  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret12" }), hdr)).data;
   const x = await su("prof_x"), y = await su("prof_y");
   assert.deepStrictEqual((await jget("/api/profile", x.token)).data.rides, 0);
   assert.strictEqual((await jget("/api/profile")).status, 401);
@@ -388,7 +388,7 @@ test("profile: stats come from finished rides; items unlock one per ride; locked
 test("a finished ride stores each logged-in rider's own stats for the profile", async () => {
   const { trackPos } = require("../server.js");
   const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.7.7.7" };
-  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret1" }), hdr)).data;
+  const su = async (u) => (await api("POST", "/api/signup", JSON.stringify({ username: u, password: "secret12" }), hdr)).data;
   const fast = await su("stat_fast"), slow = await su("stat_slow");
   const code = (await jpost("/api/rooms", { name: "Stats run" })).data.code;
   const joinAs = (name, cid, token) => new Promise((resolve, reject) => {
@@ -423,7 +423,7 @@ test("a rider who did not move is not given a top speed from GPS noise", () => {
 test("a ride shorter than 15 km is not saved to anyone's history", async () => {
   const { trackPos } = require("../server.js");
   const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.6.6.6" };
-  const u = (await api("POST", "/api/signup", JSON.stringify({ username: "short_rider", password: "secret1" }), hdr)).data;
+  const u = (await api("POST", "/api/signup", JSON.stringify({ username: "short_rider", password: "secret12" }), hdr)).data;
   const code = (await jpost("/api/rooms", { name: "Tea run" })).data.code;
   const ws = await new Promise((resolve, reject) => { const w = new WebSocket(wsBase); w.onerror = reject; w.onopen = () => { w.send(JSON.stringify({ t: "join", room: code, name: "Short", cid: "cid-short", token: u.token })); setTimeout(() => resolve(w), 150); }; });
   const T = Date.now() - 3000000;
@@ -436,7 +436,7 @@ test("a ride shorter than 15 km is not saved to anyone's history", async () => {
 
 test("login tokens last 30 days, survive a restart key, and /api/me renews them", async () => {
   const hdr = { "Content-Type": "application/json", "x-forwarded-for": "10.5.5.5" };
-  const u = (await api("POST", "/api/signup", JSON.stringify({ username: "long_login", password: "secret1" }), hdr)).data;
+  const u = (await api("POST", "/api/signup", JSON.stringify({ username: "long_login", password: "secret12" }), hdr)).data;
   const body = JSON.parse(Buffer.from(u.token.split(".")[0], "base64url").toString());
   assert.ok(Math.abs(body.e - body.i - 30 * 24 * 3600 * 1000) < 1000, "30 days");
   const me = await jget("/api/me", u.token);
@@ -459,7 +459,7 @@ test("/api/config exposes only the public Spotify client id", async () => {
 
 test("friend profile page: friends and yourself only, with stats and recent rides of 15 km or more", async () => {
   const hdr = (ip) => ({ "Content-Type": "application/json", "x-forwarded-for": ip });
-  const su = async (name, ip) => (await api("POST", "/api/signup", JSON.stringify({ username: name, password: "secret1" }), hdr(ip))).data;
+  const su = async (name, ip) => (await api("POST", "/api/signup", JSON.stringify({ username: name, password: "secret12" }), hdr(ip))).data;
   const a = await su("fp_alice", "10.9.1.1"), b = await su("fp_bob", "10.9.1.2"), c = await su("fp_carol", "10.9.1.3");
   const mk = (name, endedAt, st) => store.saveRide({ id: "fp-" + name, code: "FP", name, startedAt: endedAt - 1000, endedAt, summary: { name, riders: [{ name: "Alice", dist: st.dist }, { name: "Bob", dist: 1 }], finishedAt: endedAt, startedAt: endedAt - 1000 }, userIds: [a.user.id], memberStats: { [a.user.id]: { name, endedAt, ...st } } });
   await mk("Long one", 5000, { dist: 30000, topKmh: 88, durationMs: 3600000, avgKmh: 40 });
@@ -482,7 +482,7 @@ test("friend profile page: friends and yourself only, with stats and recent ride
 
 test("profile picture is saved with the look and shows on the friends list and the friend page", async () => {
   const hdr = (ip) => ({ "Content-Type": "application/json", "x-forwarded-for": ip });
-  const su = async (name, ip) => (await api("POST", "/api/signup", JSON.stringify({ username: name, password: "secret1" }), hdr(ip))).data;
+  const su = async (name, ip) => (await api("POST", "/api/signup", JSON.stringify({ username: name, password: "secret12" }), hdr(ip))).data;
   const a = await su("av_ann", "10.8.1.1"), b = await su("av_ben", "10.8.1.2");
   const look = { bike: "commuter", paint: "orange", helmet: "red", jacket: "black", plate: "white", plateText: "AV 1", avatar: { bg: "night", skin: "#8a5a3a", helmet: "#0d9488", jacket: "#5b21b6", style: "open", stripe: false, badge: "🐉" } };
   const saved = await jpost("/api/profile/look", { look }, a.token);
@@ -496,4 +496,108 @@ test("profile picture is saved with the look and shows on the friends list and t
   assert.strictEqual(fl.avatar.style, "open"); assert.strictEqual(fl.avatar.badge, "🐉");
   const page = (await jget("/api/users/av_ann/profile", b.token)).data;
   assert.strictEqual(page.look.avatar.skin, "#8a5a3a");
+});
+
+// ---------- security and privacy ----------
+const ipHdr = (ip, token) => ({ "Content-Type": "application/json", "x-forwarded-for": ip, ...(token ? { Authorization: "Bearer " + token } : {}) });
+const post = (url, body, ip, token) => api("POST", url, JSON.stringify(body), ipHdr(ip, token));
+
+test("weak passwords are refused at signup", async () => {
+  const ip = "10.20.0.1";
+  for (const pw of ["short1", "password", "12345678", "aaaaaaaa", "weak_user"]) {
+    const r = await post("/api/signup", { username: "weak_user", password: pw }, ip);
+    assert.strictEqual(r.status, 400, pw);
+  }
+  assert.strictEqual((await post("/api/signup", { username: "weak_user", password: "a-better-one-42" }, ip)).status, 201);
+});
+
+test("8 wrong passwords lock the account for everyone, a right one does not log you in while locked", async () => {
+  await post("/api/signup", { username: "lock_me", password: "correct-horse-1" }, "10.20.0.2");
+  for (let i = 0; i < 8; i++) assert.strictEqual((await post("/api/login", { username: "lock_me", password: "wrong" + i }, "10.20.1." + i)).status, 401);
+  const locked = await post("/api/login", { username: "lock_me", password: "correct-horse-1" }, "10.20.2.1");
+  assert.strictEqual(locked.status, 429);
+  assert.ok(/15 minutes/.test(locked.data.error));
+});
+
+test("login attempts from one address are limited per minute", async () => {
+  let last = 0;
+  for (let i = 0; i < 14; i++) last = (await post("/api/login", { username: "nobody_here", password: "x" + i }, "10.20.3.3")).status;
+  assert.strictEqual(last, 429);
+});
+
+test("new accounts per address are limited per hour", async () => {
+  const st = [];
+  for (let i = 0; i < 11; i++) st.push((await post("/api/signup", { username: "bulk_" + i, password: "bulk-pass-" + i + "x" }, "10.20.4.4")).status);
+  assert.strictEqual(st.slice(0, 10).filter((s) => s === 201).length, 10);
+  assert.strictEqual(st[10], 429);
+});
+
+test("security headers are sent and API answers are never cached", async () => {
+  const r = await fetch(base + "/api/config");
+  assert.ok(/max-age=\d+/.test(r.headers.get("strict-transport-security")));
+  assert.strictEqual(r.headers.get("x-content-type-options"), "nosniff");
+  assert.strictEqual(r.headers.get("cross-origin-opener-policy"), "same-origin");
+  assert.strictEqual(r.headers.get("cache-control"), "no-store");
+  const csp = r.headers.get("content-security-policy");
+  assert.ok(csp.includes("object-src 'none'") && csp.includes("base-uri 'none'") && csp.includes("frame-ancestors 'none'"));
+});
+
+test("a WebSocket opened by a page on another site is refused, one from our own site is accepted", async () => {
+  const http = require("node:http");
+  const attempt = (origin) => new Promise((resolve) => {
+    const u = new URL(base);
+    const req = http.request({ host: u.hostname, port: u.port, path: "/ws", headers: {
+      Connection: "Upgrade", Upgrade: "websocket", "Sec-WebSocket-Version": "13", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", ...(origin ? { Origin: origin } : {}) } });
+    req.on("upgrade", (res, sock) => { sock.destroy(); resolve("open"); });
+    req.on("response", (res) => { resolve("refused " + res.statusCode); res.resume(); });
+    req.on("error", () => resolve("refused"));
+    req.end();
+  });
+  assert.match(await attempt("https://evil.example"), /refused/);
+  assert.strictEqual(await attempt(base), "open");
+});
+
+test("ride code lookups are rate limited so codes cannot be guessed", async () => {
+  let last = 0;
+  for (let i = 0; i < 45; i++) last = (await api("GET", "/api/rooms/ZZZZ" + (i % 9), undefined, { "x-forwarded-for": "10.20.5.5" })).status;
+  assert.strictEqual(last, 429);
+});
+
+test("privacy policy, terms, account deletion page and asset links are served", async () => {
+  for (const p of ["/privacy", "/terms", "/delete-account"]) {
+    const r = await fetch(base + p);
+    assert.strictEqual(r.status, 200, p);
+    const t = await r.text();
+    assert.ok(t.includes("RideCrew") && !t.includes("{{CONTACT}}"), p);
+  }
+  const al = await (await fetch(base + "/.well-known/assetlinks.json")).json();
+  assert.ok(Array.isArray(al));
+});
+
+test("download my data lists the account, friends and rides, and never the password hash", async () => {
+  const u = (await post("/api/signup", { username: "exporter1", password: "export-me-123" }, "10.20.6.1")).data;
+  const r = await api("GET", "/api/account/export", undefined, ipHdr("10.20.6.1", u.token));
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.data.account.username, "exporter1");
+  assert.ok(Array.isArray(r.data.friends) && Array.isArray(r.data.rides));
+  const txt = JSON.stringify(r.data);
+  assert.ok(!txt.includes("hash") && !txt.includes("salt") && !txt.includes("export-me-123"));
+  assert.strictEqual((await api("GET", "/api/account/export", undefined, ipHdr("10.20.6.1"))).status, 401);
+});
+
+test("deleting an account needs the password and removes the account, friendships and the login", async () => {
+  const ip = "10.20.7.1";
+  const a = (await post("/api/signup", { username: "del_a", password: "delete-me-123" }, ip)).data;
+  const b = (await post("/api/signup", { username: "del_b", password: "keep-me-1234" }, ip)).data;
+  await post("/api/friends/request", { username: "del_b" }, ip, a.token);
+  const incoming = (await api("GET", "/api/friends", undefined, ipHdr(ip, b.token))).data.incoming;
+  assert.strictEqual(incoming.length, 1);
+  assert.strictEqual((await post("/api/account/delete", { password: "wrong-pass" }, ip, a.token)).status, 403);
+  assert.strictEqual((await api("GET", "/api/me", undefined, ipHdr(ip, a.token))).status, 200);
+  const d = await post("/api/account/delete", { password: "delete-me-123" }, ip, a.token);
+  assert.strictEqual(d.status, 200);
+  assert.strictEqual((await api("GET", "/api/me", undefined, ipHdr(ip, a.token))).status, 401, "old token is dead");
+  assert.strictEqual((await post("/api/login", { username: "del_a", password: "delete-me-123" }, ip)).status, 401);
+  assert.strictEqual((await api("GET", "/api/friends", undefined, ipHdr(ip, b.token))).data.incoming.length, 0, "friend request went with it");
+  assert.strictEqual((await api("GET", "/api/me", undefined, ipHdr(ip, b.token))).status, 200, "other accounts are untouched");
 });
