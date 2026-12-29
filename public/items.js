@@ -14,6 +14,37 @@
 
   // bike p: wr wheel radius, wb wheelbase, seat height above the axle line, bar handlebar height above the seat,
   //         th tank height, tl tank length, lean rider lean, fair fairing, scoot scooter body, long long front fork
+  // Body styles the extra bikes are drawn from. The brand names are labels only: bikes are drawn as generic body styles, not replicas of real models.
+  const BODY = {
+    commuter: { wr: 27, wb: 118, seat: 40, bar: 30, th: 14, tl: 46, lean: 10 },
+    sport: { wr: 27, wb: 112, seat: 44, bar: 18, th: 20, tl: 52, lean: 26, fair: true },
+    super: { wr: 27, wb: 114, seat: 45, bar: 16, th: 22, tl: 56, lean: 30, fair: true },
+    naked: { wr: 27, wb: 114, seat: 42, bar: 24, th: 18, tl: 46, lean: 14 },
+    cafe: { wr: 28, wb: 120, seat: 42, bar: 14, th: 19, tl: 50, lean: 24 },
+    retro: { wr: 29, wb: 122, seat: 38, bar: 30, th: 17, tl: 48, lean: 6 },
+    cruiser: { wr: 29, wb: 136, seat: 30, bar: 38, th: 18, tl: 52, lean: -2, long: true },
+    chopper: { wr: 30, wb: 150, seat: 26, bar: 42, th: 14, tl: 40, lean: -8, long: true },
+    adv: { wr: 33, wb: 130, seat: 56, bar: 36, th: 22, tl: 54, lean: 6, fair: true },
+    tourer: { wr: 29, wb: 140, seat: 36, bar: 36, th: 20, tl: 56, lean: 2, fair: true, tour: true },
+    dirt: { wr: 33, wb: 128, seat: 58, bar: 40, th: 16, tl: 40, lean: 6, dirt: true },
+    scooter: { wr: 21, wb: 104, seat: 38, bar: 36, th: 0, tl: 0, lean: 2, scoot: true },
+  };
+  const NEW_BIKES = [
+    ["Royal Enfield", "Classic 350", "retro"], ["Royal Enfield", "Hunter 350", "naked"], ["Royal Enfield", "Himalayan", "adv"], ["Royal Enfield", "Interceptor 650", "cafe"],
+    ["KTM", "390 Duke", "naked"], ["KTM", "RC 390", "sport"], ["KTM", "390 Adventure", "adv"], ["KTM", "450 Rally", "dirt"],
+    ["Yamaha", "R15", "sport"], ["Yamaha", "MT-15", "naked"], ["Yamaha", "FZ", "commuter"], ["Yamaha", "R1", "super"],
+    ["Honda", "Activa", "scooter"], ["Honda", "CB350", "retro"], ["Honda", "CBR650R", "sport"], ["Honda", "Africa Twin", "adv"],
+    ["Bajaj", "Pulsar NS200", "naked"], ["Bajaj", "Dominar 400", "tourer"],
+    ["TVS", "Apache RTR 160", "naked"], ["TVS", "Jupiter", "scooter"],
+    ["Kawasaki", "Ninja 300", "sport"], ["Kawasaki", "Ninja ZX-10R", "super"], ["Kawasaki", "Z900", "naked"], ["Kawasaki", "Versys 650", "tourer"],
+    ["Ducati", "Panigale V4", "super"], ["Ducati", "Monster", "naked"], ["Ducati", "Scrambler Icon", "retro"], ["Ducati", "DesertX", "adv"],
+    ["BMW Motorrad", "R 1250 GS", "adv"], ["BMW Motorrad", "S 1000 RR", "super"], ["BMW Motorrad", "R 18", "cruiser"],
+    ["Harley-Davidson", "Iron 883", "cruiser"], ["Harley-Davidson", "Fat Boy", "chopper"], ["Harley-Davidson", "Road King", "tourer"],
+    ["Triumph", "Speed Twin", "cafe"], ["Triumph", "Street Triple", "naked"], ["Triumph", "Tiger 900", "adv"],
+    ["Suzuki", "Hayabusa", "super"], ["Suzuki", "Gixxer SF", "sport"], ["Suzuki", "Access 125", "scooter"],
+    ["Vespa", "Primavera", "scooter"], ["Hero", "Splendor", "commuter"], ["Yezdi", "Roadster", "retro"],
+  ].map(([brand, model, body]) => ({ id: (brand + "-" + model).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), brand, name: model, p: BODY[body] }));
+
   const ITEMS = {
     bike: [
       { id: "commuter", name: "Commuter", p: { wr: 27, wb: 118, seat: 40, bar: 30, th: 14, tl: 46, lean: 10 } },
@@ -24,6 +55,7 @@
       { id: "cafe", name: "Cafe racer", p: { wr: 28, wb: 120, seat: 42, bar: 14, th: 19, tl: 50, lean: 24 } },
       { id: "adventure", name: "Adventure", p: { wr: 33, wb: 130, seat: 56, bar: 36, th: 22, tl: 54, lean: 6, fair: true } },
       { id: "superbike", name: "Superbike", p: { wr: 27, wb: 114, seat: 45, bar: 16, th: 22, tl: 56, lean: 30, fair: true } },
+      ...NEW_BIKES,
     ],
     paint: [
       { id: "orange", name: "Sunset orange", p: { c: "#f97316" } },
@@ -35,6 +67,21 @@
       { id: "gold", name: "Gold", p: { c: "#d4a017", c2: "#fde68a" } },
       { id: "chrome", name: "Chrome", p: { c: "#9ca3af", c2: "#f3f4f6" } },
       { id: "flame", name: "Flame", p: { c: "#ea580c", c2: "#fbbf24", stripe: "#fde047" } },
+      { id: "candy", name: "Candy red", p: { c: "#be123c", c2: "#fb7185" } },
+      { id: "midnight", name: "Midnight blue", p: { c: "#1e3a8a", c2: "#0f172a" } },
+      { id: "teal", name: "Teal", p: { c: "#0d9488" } },
+      { id: "violet", name: "Violet", p: { c: "#7c3aed" } },
+      { id: "pink", name: "Hot pink", p: { c: "#ec4899" } },
+      { id: "sunrise", name: "Sunrise", p: { c: "#f97316", c2: "#ec4899" } },
+      { id: "aurora", name: "Aurora", p: { c: "#22d3ee", c2: "#a78bfa" } },
+      { id: "copper", name: "Copper", p: { c: "#b45309", c2: "#fcd34d" } },
+      { id: "racing-green", name: "Racing green", p: { c: "#166534", stripe: "#fde047" } },
+      { id: "army", name: "Army green", p: { c: "#4d5d2a" } },
+      { id: "sand", name: "Desert sand", p: { c: "#d6c08f" } },
+      { id: "graphite", name: "Graphite", p: { c: "#374151", stripe: "#f97316" } },
+      { id: "mint", name: "Mint", p: { c: "#6ee7b7" } },
+      { id: "candy-blue", name: "Candy blue", p: { c: "#0284c7", c2: "#7dd3fc" } },
+      { id: "tricolour", name: "Tri-colour", p: { c: "#f97316", c2: "#16a34a", stripe: "#f8fafc" } },
     ],
     helmet: [
       { id: "red", name: "Red", p: { c: "#dc2626" } },
@@ -45,6 +92,16 @@
       { id: "stripe", name: "Racing stripe", p: { c: "#dc2626", stripe: "#f9fafb" } },
       { id: "retro", name: "Retro open-face", p: { c: "#92400e", open: true } },
       { id: "gold", name: "Gold", p: { c: "#d4a017", stripe: "#7c2d12" } },
+      { id: "orange", name: "Orange", p: { c: "#f97316" } },
+      { id: "green", name: "Green", p: { c: "#16a34a" } },
+      { id: "pink", name: "Pink", p: { c: "#ec4899" } },
+      { id: "silver", name: "Silver", p: { c: "#cbd5e1" } },
+      { id: "black-orange", name: "Black and orange", p: { c: "#111827", stripe: "#f97316" } },
+      { id: "tricolour", name: "Tri-colour", p: { c: "#f8fafc", stripe: "#f97316" } },
+      { id: "carbon", name: "Carbon", p: { c: "#1f2937", stripe: "#6b7280" } },
+      { id: "teal", name: "Teal", p: { c: "#0d9488" } },
+      { id: "open-black", name: "Open-face black", p: { c: "#111827", open: true } },
+      { id: "samurai", name: "Samurai", p: { c: "#b91c1c", stripe: "#facc15" } },
     ],
     jacket: [
       { id: "black", name: "Black", p: { c: "#1f2937" } },
@@ -55,6 +112,16 @@
       { id: "hivis", name: "Hi-vis", p: { c: "#d9f01c", stripe: "#e5e7eb" } },
       { id: "white", name: "Track white", p: { c: "#e5e7eb", stripe: "#dc2626" } },
       { id: "night", name: "Night purple", p: { c: "#5b21b6", stripe: "#c4b5fd" } },
+      { id: "grey", name: "Grey", p: { c: "#6b7280" } },
+      { id: "tan", name: "Tan", p: { c: "#b08968" } },
+      { id: "camo", name: "Camo olive", p: { c: "#3f4a22", stripe: "#a3a860" } },
+      { id: "orange", name: "Orange", p: { c: "#ea580c", stripe: "#1f2937" } },
+      { id: "teal", name: "Teal", p: { c: "#0f766e" } },
+      { id: "pink", name: "Pink", p: { c: "#db2777" } },
+      { id: "denim", name: "Denim", p: { c: "#3b5b8c" } },
+      { id: "race-yellow", name: "Racing yellow", p: { c: "#eab308", stripe: "#111827" } },
+      { id: "red-black", name: "Red and black", p: { c: "#991b1b", stripe: "#111827" } },
+      { id: "reflective", name: "Reflective silver", p: { c: "#cbd5e1", stripe: "#475569" } },
     ],
     plate: [
       { id: "white", name: "White", p: { bg: "#f9fafb", fg: "#111827" } },
@@ -65,6 +132,12 @@
       { id: "gold", name: "Gold", p: { bg: "#d4a017", fg: "#3b2300" } },
       { id: "neon", name: "Neon", p: { bg: "#0b1326", fg: "#84cc16" } },
       { id: "carbon", name: "Carbon", p: { bg: "#374151", fg: "#f9fafb" } },
+      { id: "orange", name: "Orange", p: { bg: "#f97316", fg: "#1a0f05" } },
+      { id: "red", name: "Red", p: { bg: "#b91c1c", fg: "#f9fafb" } },
+      { id: "pink", name: "Pink", p: { bg: "#ec4899", fg: "#1f0a14" } },
+      { id: "teal", name: "Teal", p: { bg: "#0d9488", fg: "#f0fdfa" } },
+      { id: "silver", name: "Silver", p: { bg: "#cbd5e1", fg: "#0f172a" } },
+      { id: "midnight", name: "Midnight", p: { bg: "#1e1b4b", fg: "#a5b4fc" } },
     ],
   };
 
@@ -76,6 +149,15 @@
     ["plate", "neon"], ["bike", "adventure"], ["paint", "chrome"], ["helmet", "gold"],
     ["jacket", "night"], ["plate", "carbon"], ["paint", "flame"], ["bike", "superbike"],
   ];
+  // The new items follow the first 16, mixed across slots (bikes are the biggest group, so they come most often).
+  (function addNewUnlocks() {
+    const have = new Set(UNLOCKS.map((u) => u.join("/")));
+    const q = {};
+    for (const sl of SLOTS) q[sl.id] = ITEMS[sl.id].slice(STARTERS).filter((it) => !have.has(sl.id + "/" + it.id)).map((it) => [sl.id, it.id]);
+    const order = ["bike", "paint", "bike", "helmet", "bike", "jacket", "bike", "plate"];
+    let left = Object.values(q).reduce((n, a) => n + a.length, 0), i = 0;
+    while (left > 0) { const slot = order[i++ % order.length]; if (q[slot].length) { UNLOCKS.push(q[slot].shift()); left--; } }
+  })();
   const DEFAULT_LOOK = { bike: "commuter", paint: "orange", helmet: "red", jacket: "black", plate: "white", plateText: "RIDE 01" };
 
   const find = (slot, id) => (ITEMS[slot] || []).find((x) => x.id === id) || null;
@@ -140,6 +222,8 @@
       s += `<path d="M ${sx - 38} ${sy - 4} Q ${sx - 40} ${sy - 12} ${sx - 54} ${sy - 6} L ${rx - 20} ${ry - wr * 0.5} L ${sx - 20} ${sy + 8} Z" fill="${fill}"/>`;
       if (bike.fair) s += `<path d="M ${fx - 6} ${fy - 20} L ${bx + 6} ${by + 8} Q ${bx - 20} ${by + 6} ${bx - 34} ${by + 34} L ${fx - 40} ${fy - 6} Z" fill="${fill}" stroke="rgba(0,0,0,.25)" stroke-width="1"/>`;
     }
+    if (bike.tour) s += `<rect x="${sx - 66}" y="${sy - 30}" width="38" height="26" rx="6" fill="${fill}" stroke="rgba(0,0,0,.35)" stroke-width="1.5"/>`;   // top box
+    if (bike.dirt) s += `<path d="M ${fx - wr - 4} ${fy - wr * 0.25} Q ${fx - wr * 0.1} ${fy - wr - 16} ${fx + wr + 6} ${fy - wr * 0.5}" stroke="${paint.c}" stroke-width="6" fill="none" stroke-linecap="round"/>`; // high front fender
     s += `<rect x="${sx - 38}" y="${sy - 7}" width="62" height="9" rx="4" fill="#111827"/>`;                       // seat
     s += `<line x1="${bx + 2}" y1="${by + 4}" x2="${bx - 14}" y2="${by - 2}" stroke="#111827" stroke-width="5" stroke-linecap="round"/>`; // bar
     s += `<circle cx="${bx + 14}" cy="${by + 20}" r="6.5" fill="#fde68a" stroke="#92400e" stroke-width="1.5"/>`; // headlight
@@ -169,6 +253,7 @@
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 380 220" role="img" aria-label="Your rider"><defs>${defs}</defs>${s}</svg>`;
   }
 
-  const api = { SLOTS, ITEMS, UNLOCKS, STARTERS, DEFAULT_LOOK, find, unlockRide, isUnlocked, validateLook, cleanPlate, withDefaults, riderSvg };
+  const brands = () => [...new Set(ITEMS.bike.map((b) => b.brand || "RideCrew"))];
+  const api = { SLOTS, ITEMS, brands, UNLOCKS, STARTERS, DEFAULT_LOOK, find, unlockRide, isUnlocked, validateLook, cleanPlate, withDefaults, riderSvg };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.RC_ITEMS = api;
 })(typeof self !== "undefined" ? self : this);

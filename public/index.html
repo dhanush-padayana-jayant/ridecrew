@@ -201,6 +201,18 @@
   <p class="hint">Cards are drawn from the GPS tracks recorded during the ride. Riders who never shared a location have no route.</p>
 </div>
 
+<div id="friendProf" class="summary hidden" role="dialog" aria-modal="true" aria-label="Rider profile">
+  <div class="summary-top"><strong id="fpTitle">Rider</strong><button id="fpClose">Close</button></div>
+  <div class="fp-head">
+    <div id="fpChar" class="char-box"></div>
+    <div class="fp-id"><div id="fpName" class="fp-name"></div><div id="fpUser" class="fp-user"></div></div>
+    <div class="fp-counts"><div><strong id="fpRides">0</strong><span>rides</span></div><div><strong id="fpFriends">0</strong><span>friends</span></div><div><strong id="fpItems">0</strong><span>items</span></div></div>
+  </div>
+  <div class="stat-grid"><div class="stat"><span class="label">Best ride</span><strong id="fpBest">–</strong></div><div class="stat"><span class="label">Fastest</span><strong id="fpFast">–</strong></div></div>
+  <h3 class="fp-h">Recent rides</h3>
+  <div id="fpRecent" class="fp-grid"></div>
+  <p id="fpMsg" class="msg"></p>
+</div>
 <div id="profile" class="summary hidden" role="dialog" aria-modal="true" aria-label="My profile">
   <div class="summary-top"><strong>👤 My profile</strong><button id="profClose" class="primary">Close</button></div>
   <div class="prof-hero"><div id="charBox" class="char-box"></div><div id="profName" class="prof-name"></div></div>
@@ -212,6 +224,7 @@
   <section class="card">
     <h2>🎨 Customise your rider</h2>
     <nav id="slotTabs" class="sum-chips"></nav>
+    <nav id="brandTabs" class="sum-chips brand-tabs hidden"></nav>
     <div id="itemGrid" class="item-grid"></div>
     <label id="plateField" class="field hidden">Number plate text (up to 13 letters or numbers)
       <input id="plateText" maxlength="13" autocapitalize="characters" autocomplete="off">

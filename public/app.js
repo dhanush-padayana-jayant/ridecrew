@@ -930,7 +930,7 @@
     const { friends, incoming, outgoing } = friendsCache;
     $("friendsBadge").textContent = incoming.length; $("friendsBadge").classList.toggle("hidden", !incoming.length);
     for (const f of incoming) ul.append(friendRow(f, [["Accept", () => respond(f.id, true), "primary"], ["Decline", () => respond(f.id, false)]]));
-    for (const f of friends) ul.append(friendRow(f, [["Remove", () => { if (confirm(`Remove ${f.displayName} from your friends?`)) remove(f.id); }]]));
+    for (const f of friends) ul.append(friendRow(f, [["Profile", () => openFriendProfile(f.username), "primary"], ["Remove", () => { if (confirm(`Remove ${f.displayName} from your friends?`)) remove(f.id); }]]));
     for (const f of outgoing) {
       const row = friendRow({ ...f, online: null }, [["Cancel", () => remove(f.id)]]);
       row.querySelector(".sub").textContent = "@" + f.username + " · request sent";
@@ -954,7 +954,7 @@
   // ---------- profile and character ----------
   const RC = window.RC_ITEMS;
   $("heroRider").innerHTML = RC.riderSvg(RC.withDefaults(null));
-  let prof = null, profSlot = "bike", look = null;
+  let prof = null, profSlot = "bike", profBrand = "All", look = null;
   const swatch = (slot, it) => {
     const p = it.p; if (slot === "bike") return null;
     const c = slot === "plate" ? p.bg : p.c; if (!c) return null;
@@ -969,14 +969,17 @@
     $("stFast").textContent = prof.fastest ? `${prof.fastest.kmh} km/h` : "–"; $("stFastSub").textContent = prof.fastest ? prof.fastest.name : "top speed";
     const tabs = $("slotTabs"); tabs.textContent = "";
     for (const s of RC.SLOTS) { const b = el("button", s.id === profSlot ? "active" : "", `${s.icon} ${s.label}`); b.onclick = () => { profSlot = s.id; renderProfile(); }; tabs.append(b); }
+    const bt = $("brandTabs"); bt.textContent = ""; bt.classList.toggle("hidden", profSlot !== "bike");
+    if (profSlot === "bike") for (const b of ["All", ...RC.brands()]) { const x = el("button", b === profBrand ? "active" : "", b); x.onclick = () => { profBrand = b; renderProfile(); }; bt.append(x); }
     const grid = $("itemGrid"); grid.textContent = "";
     for (const it of RC.ITEMS[profSlot]) {
+      if (profSlot === "bike" && profBrand !== "All" && (it.brand || "RideCrew") !== profBrand) continue;
       const need = RC.unlockRide(profSlot, it.id); if (need < 0) continue;
       const open = need <= prof.rides, on = look[profSlot] === it.id;
       const b = el("button", "item" + (on ? " on" : "") + (open ? "" : " locked"));
-      const nm = el("div", "nm"); const sw = swatch(profSlot, it); if (sw) nm.append(sw); nm.append(document.createTextNode(it.name));
+      const nm = el("div", "nm"); const sw = swatch(profSlot, it); if (sw) nm.append(sw); nm.append(document.createTextNode(it.brand ? `${it.brand} ${it.name}` : it.name));
       b.append(nm, el("div", "st", on ? "Equipped" : open ? (need ? `Unlocked by ride ${need}` : "Starter") : `🔒 Finish ride ${need} to unlock`));
-      if (open) b.onclick = () => equip(profSlot, it.id); else b.onclick = () => ($("profMsg").textContent = `Finish ${need - prof.rides} more ride${need - prof.rides === 1 ? "" : "s"} to unlock ${it.name}.`);
+      if (open) b.onclick = () => equip(profSlot, it.id); else b.onclick = () => ($("profMsg").textContent = `Finish ${need - prof.rides} more ride${need - prof.rides === 1 ? "" : "s"} (15 km or more each) to unlock ${it.name}.`);
       grid.append(b);
     }
     $("plateField").classList.toggle("hidden", profSlot !== "plate");
@@ -993,6 +996,28 @@
     look = { ...look, plateText: RC.cleanPlate($("plateText").value) || RC.DEFAULT_LOOK.plateText }; drawChar();
     clearTimeout(plateTimer); plateTimer = setTimeout(saveLook, 700);
   });
+
+  // ---------- a friend's profile page ----------
+  async function openFriendProfile(username) {
+    const box = $("friendProf"); box.classList.remove("hidden"); $("fpMsg").textContent = "Loading…";
+    $("fpRecent").textContent = "";
+    try {
+      const d = await apiFetch(`/api/users/${encodeURIComponent(username)}/profile`);
+      $("fpMsg").textContent = ""; $("fpTitle").textContent = d.self ? "My page" : d.user.displayName;
+      $("fpChar").innerHTML = RC.riderSvg(RC.withDefaults(d.look));
+      $("fpName").textContent = d.user.displayName; $("fpUser").textContent = "@" + d.user.username;
+      $("fpRides").textContent = String(d.rides); $("fpFriends").textContent = String(d.friends); $("fpItems").textContent = `${d.items.have}/${d.items.total}`;
+      $("fpBest").textContent = d.best ? kmTxt(d.best.distM) : "–"; $("fpFast").textContent = d.fastest ? `${d.fastest.kmh} km/h` : "–";
+      const g = $("fpRecent");
+      if (!d.recent.length) g.append(el("p", "hint", `No rides of ${d.minKm} km or more yet.`));
+      for (const r of d.recent) {
+        const c = el("div", "fp-card");
+        c.append(el("strong", "", r.name), el("span", "fp-km", kmTxt(r.distM)), el("span", "", `${rideDate(r.endedAt)} · ${durTxt(r.durationMs)}`), el("span", "", `Top ${r.topKmh} km/h · avg ${r.avgKmh} km/h`), el("span", "", `${r.riders} rider${r.riders === 1 ? "" : "s"}`));
+        g.append(c);
+      }
+    } catch (e) { $("fpMsg").textContent = e.message; }
+  }
+  $("fpClose").onclick = () => $("friendProf").classList.add("hidden");
   async function openProfile() {
     $("profile").classList.remove("hidden"); $("profMsg").textContent = "";
     try { prof = await apiFetch("/api/profile"); look = RC.withDefaults(prof.look); renderProfile(); markSeen(prof.rides); }
