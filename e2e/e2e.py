@@ -2,7 +2,7 @@ import subprocess, time, os, sys, struct, zlib
 from playwright.sync_api import sync_playwright, expect
 
 PORT = 3111
-env = dict(os.environ, PORT=str(PORT), UPLOAD_DIR="/tmp/ride_e2e_uploads")
+env = dict(os.environ, PORT=str(PORT), UPLOAD_DIR="/tmp/ride_e2e_uploads", SPOTIFY_CLIENT_ID="testclient")
 srv = subprocess.Popen(["node", "../server.js"], env=env, cwd=os.path.dirname(os.path.abspath(__file__)))
 time.sleep(1)
 BASE = f"http://127.0.0.1:{PORT}"
@@ -31,6 +31,15 @@ def setup(ctx):
             r.fulfill(json={"features": [{"geometry": {"coordinates": [77.68, 13.37]}, "properties": {"name": "Nandi Hills", "district": "Chikkaballapur", "state": "Karnataka", "country": "India"}},
                                         {"geometry": {"coordinates": [77.70, 13.00]}, "properties": {"name": "Nandi Cafe", "street": "Old Madras Rd", "city": "Bengaluru", "state": "Karnataka", "country": "India"}}]},
                       headers={"Access-Control-Allow-Origin": "*"})
+        elif "accounts.spotify.com/authorize" in u:
+            from urllib.parse import urlparse, parse_qs
+            q = parse_qs(urlparse(u).query); SEEN.append(u)
+            r.fulfill(status=302, headers={"Location": q["redirect_uri"][0] + "?code=abc123&state=" + q["state"][0]})
+        elif "accounts.spotify.com/api/token" in u:
+            r.fulfill(json={"access_token": "tok", "refresh_token": "ref", "expires_in": 3600}, headers={"Access-Control-Allow-Origin": "*"})
+        elif "api.spotify.com/v1/me/player/currently-playing" in u:
+            if r.request.method == "OPTIONS": r.fulfill(status=204, headers={"Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "authorization", "Access-Control-Allow-Methods": "GET"})
+            else: r.fulfill(json={"is_playing": True, "currently_playing_type": "track", "item": {"name": "Tum Hi Ho", "artists": [{"name": "Arijit Singh"}]}}, headers={"Access-Control-Allow-Origin": "*"})
         elif "itunes.apple.com" in u:
             r.fulfill(json={"results": [{"trackName": "Kesariya", "artistName": "Arijit Singh", "collectionName": "Brahmastra", "artworkUrl60": ""}]}, headers={"Access-Control-Allow-Origin": "*"})
         elif "nominatim" in u:
@@ -86,6 +95,15 @@ try:
         a.click("#songResults li >> nth=0")
         r.wait_for_function("document.getElementById('riderList').textContent.includes('Kesariya')")
         check("picking a song shares it with the group", True)
+        r.wait_for_selector("#spotifyBtn:visible")
+        check("Connect Spotify button shows when the server has a Spotify client id", "Connect Spotify" in r.inner_text("#spotifyBtn"))
+        r.click("#spotifyBtn")
+        r.wait_for_url("**/r/**", timeout=20000); r.wait_for_load_state("load")
+        r.wait_for_function("document.getElementById('spotifyBtn').textContent.includes('connected')", timeout=25000)
+        check("returning from Spotify login connects the account (code exchanged, no secret in the page)", any("code_challenge=" in u and "client_id=testclient" in u and "code_challenge_method=S256" in u for u in SEEN))
+        a.wait_for_function("document.getElementById('riderList').textContent.includes('Tum Hi Ho')", timeout=30000)
+        check("what Ravi plays on Spotify shows under his name for the other rider", "Tum Hi Ho – Arijit Singh" in a.inner_text("#riderList"))
+        a.screenshot(path="/home/claude/ride_spotify.png")
         r.wait_for_function("document.getElementById('destLabel').textContent.includes('Nandi')")
         check("destination syncs to other rider", True)
         r.wait_for_function("document.getElementById('riderList').textContent.includes('to go')")
