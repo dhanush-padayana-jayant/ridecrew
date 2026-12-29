@@ -293,33 +293,82 @@
   }
   setInterval(() => { if (S.map) { for (const m of S.members.values()) updateMarker(m); renderRiders(); } }, 10000);
 
-  $("songBtn").onclick = () => { send({ t: "song", text: $("songInput").value }); showStatus("Now playing updated", 1500); };
-  $("songInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("songBtn").click(); });
+  $("songBtn").onclick = () => { $("songResults").textContent = ""; send({ t: "song", text: $("songInput").value }); showStatus("Now playing updated", 1500); };
+  $("songInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { $("songResults").textContent = ""; $("songBtn").click(); } });
+  // Song suggestions while typing (Apple's public music search, with cover art). Free text still works.
+  let songSeq = 0;
+  const searchSongs = debounce(async () => {
+    const q = $("songInput").value.trim(), ul = $("songResults"), seq = ++songSeq;
+    if (q.length < 2) { ul.textContent = ""; return; }
+    try {
+      const r = await fetch(`https://itunes.apple.com/search?media=music&entity=song&limit=8&term=${encodeURIComponent(q)}`);
+      const d = await r.json(); if (seq !== songSeq) return;
+      ul.textContent = "";
+      for (const s of d.results || []) {
+        const li = el("li", "place"), img = el("img", "song-art"); img.src = s.artworkUrl60 || ""; img.alt = ""; img.loading = "lazy"; img.onerror = () => img.remove();
+        const t = el("div", "pl-main"); t.append(el("strong", "", s.trackName), el("span", "", s.artistName + (s.collectionName ? " · " + s.collectionName : "")));
+        li.append(img, t);
+        li.onclick = () => { $("songInput").value = `${s.trackName} – ${s.artistName}`.slice(0, 80); ul.textContent = ""; $("songBtn").click(); };
+        ul.append(li);
+      }
+    } catch { if (seq === songSeq) $("songResults").textContent = ""; }
+  }, 300);
+  $("songInput").addEventListener("input", searchSongs);
 
   // destination modal
-  const openDest = () => $("destModal").classList.remove("hidden");
+  const openDest = () => { $("destModal").classList.remove("hidden"); setTimeout(() => $("destQuery").focus(), 50); };
   const closeDest = () => $("destModal").classList.add("hidden");
   $("destBtn").onclick = openDest; $("destClose").onclick = closeDest;
   $("destClear").onclick = () => { send({ t: "dest", dest: null }); closeDest(); };
   $("destPick").onclick = () => { S.pickMode = true; closeDest(); showStatus("Tap the map to set the destination", 4000); };
-  async function searchPlaces() {
-    const q = $("destQuery").value.trim(); if (!q) return;
-    const ul = $("destResults"); ul.textContent = "";
-    ul.append(el("li", "", "Searching…"));
+  // Suggestions appear while typing, ranked around where the rider is (Photon, OpenStreetMap data), with Nominatim as backup.
+  function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
+  const hav = (a, b) => { const r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lng - a.lng) * r, x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2; return 12742 * Math.asin(Math.sqrt(x)); };
+  const hereNow = () => S.lastPos || (S.map ? S.map.getCenter() : null);
+  let placeSeq = 0;
+  async function findPlaces(q) {
+    const here = hereNow(), bias = here ? `&lat=${here.lat.toFixed(4)}&lon=${here.lng.toFixed(4)}&zoom=11&location_bias_scale=0.6` : "";
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=6&q=${encodeURIComponent(q)}`);
-      const data = await r.json(); ul.textContent = "";
-      if (!data.length) ul.append(el("li", "", "No places found. Try a nearby landmark or use Pick on map."));
-      for (const p of data) {
-        const li = el("li", "", p.display_name);
-        li.onclick = () => { send({ t: "dest", dest: { lat: Number(p.lat), lng: Number(p.lon), label: p.display_name.split(",").slice(0, 2).join(",") } }); closeDest(); fitAllSoon(); };
+      const r = await fetch(`https://photon.komoot.io/api/?limit=8&lang=en&q=${encodeURIComponent(q)}${bias}`);
+      if (!r.ok) throw new Error("photon " + r.status);
+      const d = await r.json();
+      return (d.features || []).map((f) => {
+        const p = f.properties || {}, [lng, lat] = f.geometry.coordinates;
+        const sub = [p.street && (p.housenumber ? p.housenumber + " " : "") + p.street, p.district || p.locality, p.city || p.county, p.state, p.country].filter(Boolean);
+        const title = p.name || sub.shift() || q;
+        return { title, sub: [...new Set(sub)].join(", "), lat, lng };
+      });
+    } catch {
+      let vb = "";
+      if (here) { const dLat = 0.5, dLng = 0.5 / Math.max(0.2, Math.cos(here.lat * Math.PI / 180)); vb = `&viewbox=${here.lng - dLng},${here.lat + dLat},${here.lng + dLng},${here.lat - dLat}`; }
+      const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=8&q=${encodeURIComponent(q)}${vb}`);
+      return (await r.json()).map((p) => { const parts = p.display_name.split(","); return { title: parts[0].trim(), sub: parts.slice(1, 4).join(",").trim(), lat: Number(p.lat), lng: Number(p.lon) }; });
+    }
+  }
+  async function searchPlaces() {
+    const q = $("destQuery").value.trim(), ul = $("destResults"), seq = ++placeSeq;
+    if (q.length < 2) { ul.textContent = ""; return; }
+    if (!ul.children.length) ul.append(el("li", "muted", "Searching…"));
+    try {
+      let list = await findPlaces(q);
+      if (seq !== placeSeq) return;                      // a newer keystroke is already searching
+      const here = hereNow();
+      if (here) list = list.map((p) => ({ ...p, km: hav(here, p) }));
+      ul.textContent = "";
+      if (!list.length) ul.append(el("li", "muted", "No places found. Try a nearby landmark or use Pick on map."));
+      for (const p of list) {
+        const li = el("li", "place"), t = el("div", "pl-main"); t.append(el("strong", "", p.title), el("span", "", p.sub));
+        li.append(el("span", "pl-pin", "📍"), t);
+        if (p.km != null) li.append(el("span", "pl-km", p.km < 10 ? p.km.toFixed(1) + " km" : Math.round(p.km) + " km"));
+        li.onclick = () => { send({ t: "dest", dest: { lat: p.lat, lng: p.lng, label: [p.title, p.sub.split(",")[0]].filter(Boolean).join(", ") } }); closeDest(); fitAllSoon(); };
         ul.append(li);
       }
-    } catch { ul.textContent = ""; ul.append(el("li", "", "Search failed. Use Pick on map instead.")); }
+    } catch { if (seq !== placeSeq) return; ul.textContent = ""; ul.append(el("li", "muted", "Search failed. Use Pick on map instead.")); }
   }
   const fitAllSoon = () => setTimeout(fitAll, 400);
   $("destSearch").onclick = searchPlaces;
   $("destQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") searchPlaces(); });
+  $("destQuery").addEventListener("input", debounce(searchPlaces, 300));
 
   // ---------- tabs and sheet ----------
   document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => {

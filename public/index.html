@@ -140,9 +140,10 @@
         <button id="destBtn">Set</button>
       </div>
       <div class="song-row">
-        <input id="songInput" maxlength="80" placeholder="🎵 What are you listening to?">
+        <input id="songInput" maxlength="80" placeholder="🎵 Search a song or type anything" autocomplete="off">
         <button id="songBtn">Share</button>
       </div>
+      <ul id="songResults" class="results suggest"></ul>
       <label class="switch"><input type="checkbox" id="shareToggle" checked> Share my live location</label>
       <button id="inviteBtn" class="wide hidden">👥 Invite friends to this ride</button>
       <ul id="riderList" class="riders"></ul>
@@ -173,7 +174,7 @@
   <div class="modal-body">
     <h2>Destination</h2>
     <div class="song-row">
-      <input id="destQuery" placeholder="Search a place or address">
+      <input id="destQuery" placeholder="Search a place or address" autocomplete="off" autocapitalize="words" enterkeyhint="search">
       <button id="destSearch">Search</button>
     </div>
     <ul id="destResults" class="results"></ul>
