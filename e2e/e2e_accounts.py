@@ -109,7 +109,7 @@ try:
         a.click("#profileBtn"); a.wait_for_function("document.getElementById('stRides').textContent === '1'")
         check("profile shows my ride count and a drawn rider", a.inner_text("#stRides") == "1" and a.eval_on_selector("#charBox", "e => !!e.querySelector('svg')"))
         check("profile shows 5 starter bikes free and later ones locked", a.eval_on_selector_all("#itemGrid .item:not(.locked)", "e => e.length") == 5
-              and a.eval_on_selector_all("#itemGrid .item.locked", "e => e.length") == 58)
+              and a.eval_on_selector_all("#itemGrid .item.locked", "e => e.length") == 59)
         check("bike slot has a brand filter with many makers", a.is_visible("#brandTabs") and a.eval_on_selector_all("#brandTabs button", "e => e.length") >= 13)
         a.click("#brandTabs button:has-text('Ducati')")
         check("filtering by brand shows only that maker's bikes", a.eval_on_selector_all("#itemGrid .item", "e => e.length") == 4 and "Ducati" in a.inner_text("#itemGrid .item >> nth=0"))
