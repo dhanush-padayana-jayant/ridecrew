@@ -45,3 +45,15 @@ test("the whole Royal Enfield range is there, including Scram 411/440, Guerrilla
   assert.strictEqual(re.length, 16);
   assert.strictEqual(new Set(R.ITEMS.bike.map((b) => b.id)).size, R.ITEMS.bike.length);
 });
+
+test("profile picture: options are cleaned, saved with the look, and drawn for every combination", () => {
+  assert.deepStrictEqual(R.cleanAvatar(null), R.DEFAULT_AVATAR);
+  assert.strictEqual(R.cleanAvatar({ bg: "javascript:alert(1)", helmet: "#123456", badge: "<img>" }).bg, R.DEFAULT_AVATAR.bg);
+  assert.strictEqual(R.cleanAvatar({ helmet: "#123456" }).helmet, R.DEFAULT_AVATAR.helmet, "colours outside the palette are refused");
+  const v = R.validateLook({ ...R.DEFAULT_LOOK, avatar: { bg: "ocean", skin: "#5e3b24", style: "open", stripe: false, badge: "🔥", helmet: "#2563eb", jacket: "#f97316" } }, 0);
+  assert.strictEqual(v.look.avatar.bg, "ocean"); assert.strictEqual(v.look.avatar.style, "open"); assert.strictEqual(v.look.avatar.stripe, false);
+  assert.strictEqual(R.validateLook(R.DEFAULT_LOOK, 0).look.avatar.badge, "", "no avatar sent: defaults, never an error");
+  for (const bg of R.AVATAR.bg) for (const style of R.AVATAR.style) for (const badge of R.AVATAR.badge) assert.match(R.avatarSvg({ bg, style, badge }), /^<svg[\s\S]*<\/svg>$/);
+  assert.ok(!R.avatarSvg({ badge: "<script>" }).includes("<script>"));
+  assert.strictEqual(R.withDefaults({}).avatar.style, "full");
+});

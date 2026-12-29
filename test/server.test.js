@@ -479,3 +479,21 @@ test("friend profile page: friends and yourself only, with stats and recent ride
   assert.strictEqual((await jget("/api/users/fp_alice/profile", c.token)).status, 403, "a stranger still cannot see it");
   assert.strictEqual((await jget("/api/users/fp_alice/profile", a.token)).data.self, true);
 });
+
+test("profile picture is saved with the look and shows on the friends list and the friend page", async () => {
+  const hdr = (ip) => ({ "Content-Type": "application/json", "x-forwarded-for": ip });
+  const su = async (name, ip) => (await api("POST", "/api/signup", JSON.stringify({ username: name, password: "secret1" }), hdr(ip))).data;
+  const a = await su("av_ann", "10.8.1.1"), b = await su("av_ben", "10.8.1.2");
+  const look = { bike: "commuter", paint: "orange", helmet: "red", jacket: "black", plate: "white", plateText: "AV 1", avatar: { bg: "night", skin: "#8a5a3a", helmet: "#0d9488", jacket: "#5b21b6", style: "open", stripe: false, badge: "🐉" } };
+  const saved = await jpost("/api/profile/look", { look }, a.token);
+  assert.strictEqual(saved.status, 200); assert.strictEqual(saved.data.look.avatar.badge, "🐉");
+  const bad = await jpost("/api/profile/look", { look: { ...look, avatar: { ...look.avatar, bg: "url(x)" } } }, a.token);
+  assert.strictEqual(bad.data.look.avatar.bg, "#f97316", "an unknown background falls back instead of being stored");
+  await jpost("/api/profile/look", { look }, a.token);
+  await jpost("/api/friends/request", { username: "av_ann" }, b.token);
+  await jpost("/api/friends/respond", { id: (await jget("/api/friends", a.token)).data.incoming[0].id, accept: true }, a.token);
+  const fl = (await jget("/api/friends", b.token)).data.friends[0];
+  assert.strictEqual(fl.avatar.style, "open"); assert.strictEqual(fl.avatar.badge, "🐉");
+  const page = (await jget("/api/users/av_ann/profile", b.token)).data;
+  assert.strictEqual(page.look.avatar.skin, "#8a5a3a");
+});
