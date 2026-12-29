@@ -623,6 +623,26 @@ async function handleAccountApi(req, res, p) {
     notifyUser(other, { t: "friends" });
     return json(res, 200, { ok: true });
   }
+  // A friend's page (a small Instagram-style profile): only for yourself and accepted friends.
+  let m_ = p.match(/^\/api\/users\/([a-z0-9_]{1,24})\/profile$/);
+  if (req.method === "GET" && m_) {
+    const who = await store.getUserByName(m_[1]);
+    if (!who) return json(res, 404, { error: "No rider with that username." });
+    if (who.id !== me.id) {
+      const fr = await store.getFriendship(me.id, who.id);
+      if (!fr || fr.status !== "accepted") return json(res, 403, { error: "You can only view the profile of a friend." });
+    }
+    const [mine, list, frs] = await Promise.all([store.listRideStats(who.id), store.listRides(who.id), store.listFriendships(who.id)]);
+    const prof = profileFrom(mine);
+    const recent = list.filter((r) => qualifies(r.stat)).slice(0, 12).map((r) => ({ name: r.name, endedAt: r.endedAt, distM: r.stat.dist, topKmh: r.stat.topKmh, avgKmh: r.stat.avgKmh, durationMs: r.stat.durationMs, riders: r.summary && r.summary.riders ? r.summary.riders.length : 1 }));
+    const total = ITEMS.UNLOCKS.length + ITEMS.SLOTS.length * ITEMS.STARTERS;
+    return json(res, 200, {
+      user: { username: who.username, displayName: who.displayName }, self: who.id === me.id,
+      look: ITEMS.withDefaults(who.look), minKm: MIN_RIDE_M / 1000, ...prof, recent,
+      friends: frs.filter((f) => f.status === "accepted").length,
+      items: { have: Math.min(prof.rides, ITEMS.UNLOCKS.length) + ITEMS.SLOTS.length * ITEMS.STARTERS, total },
+    });
+  }
   if (req.method === "GET" && p === "/api/profile") {
     const prof = profileFrom(await store.listRideStats(me.id));
     return json(res, 200, { user: publicUser(me), minKm: MIN_RIDE_M / 1000, ...prof, look: ITEMS.withDefaults(me.look), unlockedCount: Math.min(prof.rides, ITEMS.UNLOCKS.length) });
