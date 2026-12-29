@@ -5,7 +5,7 @@ from playwright.sync_api import sync_playwright
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = 3112
 tmp = tempfile.mkdtemp(prefix="ride_acc_")
-env = dict(os.environ, PORT=str(PORT), UPLOAD_DIR=tmp + "/up", DATA_DIR=tmp + "/data", SESSION_SECRET="e2e")
+env = dict(os.environ, PORT=str(PORT), UPLOAD_DIR=tmp + "/up", DATA_DIR=tmp + "/data", SESSION_SECRET="e2e", MIN_RIDE_KM="0")  # the 15 km rule has its own server tests; here every ride counts
 srv = subprocess.Popen(["node", os.path.join(HERE, "..", "server.js")], env=env)
 time.sleep(1)
 BASE = f"http://127.0.0.1:{PORT}"
@@ -130,6 +130,20 @@ try:
         a.click("#profClose")
         a.click("#logoutBtn")
         check("logout returns to guest view", a.is_visible("#loginBtn") and a.is_hidden("#friendsCard") and a.is_visible("#nameField"))
+        # starting page for visitors, and the day / night map
+        g = a.context.browser.new_context(bypass_csp=True, viewport={"width": 390, "height": 800}).new_page(); setup(g.context); g.goto(BASE)
+        check("guest starting page has the hero, rider, features and steps", g.is_visible("#guestHero") and g.eval_on_selector("#heroRider", "e => !!e.querySelector('svg')")
+              and g.eval_on_selector_all("#featureGrid .feat", "e => e.length") == 6 and g.is_visible("#howItWorks") and g.is_visible("#heroStart"))
+        g.screenshot(path="/home/claude/ride_landing.png", full_page=False)
+        g.close()
+        for label, iso, want in (("night", "2026-12-29T21:00:00Z", "cartocdn"), ("day", "2026-12-29T06:30:00Z", "tile.openstreetmap.org")):
+            qc = a.context.browser.new_context(bypass_csp=True, viewport={"width": 390, "height": 800}, geolocation={"latitude": 12.97, "longitude": 77.59}, permissions=["geolocation"]); setup(qc)
+            q = qc.new_page(); q.clock.set_fixed_time(iso); q.goto(BASE)
+            q.fill("#name", "Dayna"); q.fill("#rideName", label); q.click("#createBtn"); q.wait_for_selector("#ride:not(.hidden)")
+            q.wait_for_function("window.__tileUrl", timeout=5000); q.wait_for_timeout(600)
+            check(f"map uses the {label} background in Bangalore at that time", want in q.evaluate("window.__tileUrl") and q.evaluate("window.__mapMode") == label
+                  and q.eval_on_selector("#map", "e => e.classList.contains('night')") == (label == "night"))
+            qc.close()
         check("no uncaught page errors", not errs)
         if errs: print(errs)
         a.screenshot(path="/tmp/ride_home2.png")

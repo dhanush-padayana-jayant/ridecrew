@@ -18,13 +18,14 @@
   window.L = {
     map() {
       const handlers = {};
-      const m = { on(e, f) { handlers[e] = f; return m; }, setView() { return m; }, fitBounds(p) { window.__fit = p; return m; }, getZoom: () => 12,
-        removeLayer(l) { if (l.node) l.node.remove(); layers.delete(l); } };
+      const m = { on(e, f) { handlers[e] = f; return m; }, setView() { return m; }, fitBounds(p) { window.__fit = p; return m; }, getZoom: () => 12, getCenter: () => ({ lat: 12.97, lng: 77.59 }),
+        removeLayer(l) { if (l.pts) window.__routePts = 0; if (l.node) l.node.remove(); layers.delete(l); } };
       window.__fire = (e, a) => handlers[e] && handlers[e](a);
       return m;
     },
-    tileLayer: () => ({ addTo() {} }),
+    tileLayer: (url) => { window.__tileUrls = (window.__tileUrls || []).concat(url); return { url, addTo() { window.__tileUrl = url; return this; } }; },
     divIcon: (o) => o,
     marker: (ll, o) => new Marker(ll, o),
+    polyline(pts) { return { pts, addTo(m) { window.__routePts = pts.length; return this; } }; },
   };
 })();
