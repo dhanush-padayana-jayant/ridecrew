@@ -165,6 +165,7 @@
     while (left > 0) { const slot = order[i++ % order.length]; if (q[slot].length) { UNLOCKS.push(q[slot].shift()); left--; } }
   })();
   const DEFAULT_LOOK = { bike: "commuter", paint: "orange", helmet: "red", jacket: "black", plate: "white", plateText: "RIDE 01" };
+  // (the avatar is part of the same saved look; DEFAULT_AVATAR is defined further down, so the default look has none until chosen)
 
   const find = (slot, id) => (ITEMS[slot] || []).find((x) => x.id === id) || null;
   /** 0 = free from the start; N = unlocked by finishing ride number N; -1 = not an item */
@@ -189,9 +190,56 @@
       look[s.id] = id;
     }
     look.plateText = cleanPlate(input.plateText) || DEFAULT_LOOK.plateText;
+    look.avatar = cleanAvatar(input.avatar);
     return { look };
   }
-  const withDefaults = (look) => ({ ...DEFAULT_LOOK, ...(look || {}) });
+  const withDefaults = (look) => ({ ...DEFAULT_LOOK, ...(look || {}), avatar: cleanAvatar(look && look.avatar) });
+
+
+  // ------------------------------------------------------------------ profile picture: a rider in gear (all options free)
+  const AVATAR = {
+    bg: ["#f97316", "#2563eb", "#16a34a", "#7c3aed", "#dc2626", "#0d9488", "#ec4899", "#eab308", "#475569", "#0f172a", "sunset", "ocean", "night"],
+    skin: ["#f6d3b3", "#e8b98d", "#d19a6c", "#b27a4e", "#8a5a3a", "#5e3b24"],
+    helmet: ["#dc2626", "#2563eb", "#111827", "#f3f4f6", "#facc15", "#16a34a", "#f97316", "#7c3aed", "#ec4899", "#0d9488", "#6b7280", "#92400e"],
+    jacket: ["#1f2937", "#7c4a21", "#1d4ed8", "#b91c1c", "#4d5d2a", "#d9f01c", "#e5e7eb", "#5b21b6", "#f97316", "#0f766e"],
+    style: ["full", "open"],
+    badge: ["", "⭐", "🔥", "⚡", "🏁", "🏍️", "🦅", "🐺", "🦁", "🐉", "💀", "🌙", "🏔️", "❤️"],
+  };
+  const DEFAULT_AVATAR = { bg: "#f97316", skin: "#e8b98d", helmet: "#dc2626", jacket: "#1f2937", style: "full", stripe: true, badge: "" };
+  const pick = (list, v, d) => (list.includes(v) ? v : d);
+  /** Always returns a complete, valid avatar (unknown values fall back to the default). */
+  function cleanAvatar(a) {
+    a = a && typeof a === "object" ? a : {};
+    return {
+      bg: pick(AVATAR.bg, a.bg, DEFAULT_AVATAR.bg), skin: pick(AVATAR.skin, a.skin, DEFAULT_AVATAR.skin),
+      helmet: pick(AVATAR.helmet, a.helmet, DEFAULT_AVATAR.helmet), jacket: pick(AVATAR.jacket, a.jacket, DEFAULT_AVATAR.jacket),
+      style: pick(AVATAR.style, a.style, "full"), stripe: a.stripe === undefined ? true : !!a.stripe, badge: pick(AVATAR.badge, a.badge, ""),
+    };
+  }
+  let avCounter = 0;
+  function avatarSvg(input) {
+    const a = cleanAvatar(input), id = "av" + (avCounter++);
+    const bgFill = a.bg === "sunset" ? `url(#${id}b)` : a.bg === "ocean" ? `url(#${id}b)` : a.bg === "night" ? `url(#${id}b)` : a.bg;
+    const grad = { sunset: ["#f97316", "#ec4899"], ocean: ["#22d3ee", "#2563eb"], night: ["#312e81", "#0f172a"] }[a.bg];
+    const defs = `<clipPath id="${id}c"><circle cx="50" cy="50" r="50"/></clipPath>` + (grad ? `<linearGradient id="${id}b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${grad[0]}"/><stop offset="1" stop-color="${grad[1]}"/></linearGradient>` : "");
+    let g = `<rect width="100" height="100" fill="${bgFill}"/>`;
+    g += `<path d="M 6 100 Q 10 71 50 67 Q 90 71 94 100 Z" fill="${a.jacket}"/><path d="M 38 69 L 50 82 L 62 69 Q 50 64 38 69 Z" fill="rgba(255,255,255,.22)"/><line x1="50" y1="82" x2="50" y2="100" stroke="rgba(0,0,0,.35)" stroke-width="2"/>`;
+    g += `<rect x="43" y="56" width="14" height="16" rx="5" fill="${a.skin}"/><rect x="43" y="56" width="14" height="16" rx="5" fill="rgba(0,0,0,.18)"/>`;
+    g += `<ellipse cx="50" cy="44" rx="19" ry="22" fill="${a.skin}"/>`;
+    if (a.style === "open") {
+      g += `<ellipse cx="42.5" cy="48" rx="1.8" ry="2.2" fill="#1f2937"/><ellipse cx="57.5" cy="48" rx="1.8" ry="2.2" fill="#1f2937"/><path d="M 43 58 Q 50 63 57 58" stroke="#7c2d12" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M 50 49 L 48.5 54 L 51.5 54" stroke="rgba(0,0,0,.3)" stroke-width="1.4" fill="none"/>`;
+      g += `<path d="M 28 46 Q 26 16 50 16 Q 74 16 72 46 L 67 41 Q 50 33 33 41 Z" fill="${a.helmet}"/>`;
+      if (a.stripe) g += `<path d="M 50 16 L 50 35" stroke="rgba(255,255,255,.85)" stroke-width="5"/>`;
+      g += `<rect x="31" y="38" width="38" height="10" rx="5" fill="#111827"/><rect x="34" y="40" width="14" height="6" rx="3" fill="#7dd3fc" opacity=".55"/><rect x="52" y="40" width="14" height="6" rx="3" fill="#7dd3fc" opacity=".55"/>`;
+    } else {
+      g += `<path d="M 28 46 Q 26 15 50 15 Q 74 15 72 46 L 72 58 Q 72 68 50 70 Q 28 68 28 58 Z" fill="${a.helmet}"/>`;
+      if (a.stripe) g += `<path d="M 50 15 L 50 34" stroke="rgba(255,255,255,.85)" stroke-width="6"/>`;
+      g += `<rect x="32" y="37" width="36" height="17" rx="8.5" fill="#0f172a" opacity=".62"/><rect x="32" y="37" width="36" height="17" rx="8.5" fill="none" stroke="rgba(0,0,0,.45)" stroke-width="2"/><path d="M 36 41 Q 45 38 54 41" stroke="rgba(255,255,255,.55)" stroke-width="2" fill="none" stroke-linecap="round"/>`;
+      g += `<rect x="41" y="62" width="18" height="3" rx="1.5" fill="rgba(0,0,0,.35)"/>`;
+    }
+    if (a.badge) g += `<circle cx="80" cy="80" r="13" fill="#0b1326" stroke="#fff" stroke-width="2.5"/><text x="80" y="86" text-anchor="middle" font-size="16">${a.badge}</text>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="Profile picture"><defs>${defs}</defs><g clip-path="url(#${id}c)">${g}</g></svg>`;
+  }
 
   // ------------------------------------------------------------------ drawing (browser only)
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -260,6 +308,6 @@
   }
 
   const brands = () => [...new Set(ITEMS.bike.map((b) => b.brand || "RideCrew"))];
-  const api = { SLOTS, ITEMS, brands, UNLOCKS, STARTERS, DEFAULT_LOOK, find, unlockRide, isUnlocked, validateLook, cleanPlate, withDefaults, riderSvg };
+  const api = { SLOTS, ITEMS, brands, AVATAR, DEFAULT_AVATAR, cleanAvatar, avatarSvg, UNLOCKS, STARTERS, DEFAULT_LOOK, find, unlockRide, isUnlocked, validateLook, cleanPlate, withDefaults, riderSvg };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.RC_ITEMS = api;
 })(typeof self !== "undefined" ? self : this);

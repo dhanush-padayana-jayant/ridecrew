@@ -915,12 +915,14 @@
   }
   function friendRow(f, buttons) {
     const li = el("li");
-    li.append(el("div", "avatar", initial(f.displayName)));
+    const av0 = el("div", "avatar");
+    if (f.avatar && window.RC_ITEMS) { av0.className = "av av-sm"; av0.innerHTML = window.RC_ITEMS.avatarSvg(f.avatar); } else av0.textContent = initial(f.displayName);
+    li.append(av0);
     const info = el("div", "rider-info");
     const nm = el("div", "name"); if (f.online != null) nm.append(el("span", f.online ? "dot-on" : "dot-off"));
     nm.append(document.createTextNode(f.displayName));
     info.append(nm, el("div", "sub", "@" + f.username + (f.online != null ? (f.online ? " · online" : " · offline") : "")));
-    li.firstChild.style.background = "#334155";
+    if (!f.avatar) li.firstChild.style.background = "#334155";
     const act = el("div", "friend-actions");
     for (const [label, fn, cls] of buttons) { const b = el("button", cls || "", label); b.onclick = fn; act.append(b); }
     li.append(info, act); return li;
@@ -961,6 +963,27 @@
     const s = el("span", "sw"); s.style.background = p.c2 ? `linear-gradient(135deg, ${p.c2}, ${p.c})` : c; return s;
   };
   function drawChar() { $("charBox").innerHTML = RC.riderSvg(look); }
+
+  // ---------- profile picture editor ----------
+  const BG_CSS = { sunset: "linear-gradient(135deg,#f97316,#ec4899)", ocean: "linear-gradient(135deg,#22d3ee,#2563eb)", night: "linear-gradient(135deg,#312e81,#0f172a)" };
+  const bgCss = (v) => BG_CSS[v] || v;
+  function drawAvatar() { const h = RC.avatarSvg(look.avatar); $("avPreview").innerHTML = h; $("profAv").innerHTML = h; }
+  function setAvatar(k, v) { look = { ...look, avatar: { ...look.avatar, [k]: v } }; drawAvatar(); renderAvatarEditor(); clearTimeout(avTimer); avTimer = setTimeout(saveLook, 600); }
+  let avTimer = null;
+  function renderAvatarEditor() {
+    const box = $("avEditor"); box.textContent = ""; const av = look.avatar;
+    const row = (title) => { const r = el("div", "av-row"); r.append(el("span", "label", title)); const w = el("div", "av-opts"); r.append(w); box.append(r); return w; };
+    const swatches = (title, key, list, css) => { const w = row(title); for (const v of list) { const b = el("button", "av-sw" + (av[key] === v ? " on" : "")); b.style.background = css(v); b.setAttribute("aria-label", title + " " + v); b.onclick = () => setAvatar(key, v); w.append(b); } };
+    swatches("Background", "bg", RC.AVATAR.bg, bgCss);
+    swatches("Skin", "skin", RC.AVATAR.skin, (v) => v);
+    swatches("Helmet", "helmet", RC.AVATAR.helmet, (v) => v);
+    swatches("Jacket", "jacket", RC.AVATAR.jacket, (v) => v);
+    const st = row("Helmet style");
+    for (const [v, t] of [["full", "Full-face"], ["open", "Open-face"]]) { const b = el("button", "av-pill" + (av.style === v ? " on" : ""), t); b.onclick = () => setAvatar("style", v); st.append(b); }
+    const sb = el("button", "av-pill" + (av.stripe ? " on" : ""), av.stripe ? "Stripe: on" : "Stripe: off"); sb.onclick = () => setAvatar("stripe", !av.stripe); st.append(sb);
+    const bd = row("Badge");
+    for (const v of RC.AVATAR.badge) { const b = el("button", "av-pill badge" + (av.badge === v ? " on" : ""), v || "None"); b.onclick = () => setAvatar("badge", v); bd.append(b); }
+  }
   function renderProfile() {
     if (!prof) return;
     $("profName").textContent = prof.user.displayName;
@@ -984,7 +1007,7 @@
     }
     $("plateField").classList.toggle("hidden", profSlot !== "plate");
     if (document.activeElement !== $("plateText")) $("plateText").value = look.plateText || "";
-    drawChar();
+    drawChar(); drawAvatar(); renderAvatarEditor();
   }
   async function saveLook() {
     try { const d = await apiFetch("/api/profile/look", { method: "POST", body: JSON.stringify({ look }) }); look = d.look; $("profMsg").textContent = ""; drawChar(); }
@@ -1004,7 +1027,7 @@
     try {
       const d = await apiFetch(`/api/users/${encodeURIComponent(username)}/profile`);
       $("fpMsg").textContent = ""; $("fpTitle").textContent = d.self ? "My page" : d.user.displayName;
-      $("fpChar").innerHTML = RC.riderSvg(RC.withDefaults(d.look));
+      $("fpChar").innerHTML = RC.riderSvg(RC.withDefaults(d.look)); $("fpAv").innerHTML = RC.avatarSvg(RC.withDefaults(d.look).avatar);
       $("fpName").textContent = d.user.displayName; $("fpUser").textContent = "@" + d.user.username;
       $("fpRides").textContent = String(d.rides); $("fpFriends").textContent = String(d.friends); $("fpItems").textContent = `${d.items.have}/${d.items.total}`;
       $("fpBest").textContent = d.best ? kmTxt(d.best.distM) : "–"; $("fpFast").textContent = d.fastest ? `${d.fastest.kmh} km/h` : "–";
@@ -1030,6 +1053,7 @@
   function renderMe(d) {
     const lk = RC.withDefaults(d.look);
     $("meChar").innerHTML = RC.riderSvg(lk);
+    $("meAv").innerHTML = RC.avatarSvg(lk.avatar); $("userAv").innerHTML = RC.avatarSvg(lk.avatar); $("userAv").classList.add("has-av");
     $("meName").textContent = d.user.displayName;
     $("meRides").textContent = String(d.rides);
     $("meBest").textContent = d.best ? kmTxt(d.best.distM) : "–";
