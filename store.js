@@ -12,7 +12,7 @@
  *   getFriendship(a, b) -> row | null          (either direction)
  *   createFriendship(requester, addressee) -> row
  *   acceptFriendship(id) / deleteFriendship(id)
- *   putMedia(meta, buffer)                     meta: {id, room, uploader, uploaderName, kind, mime, ext}
+ *   putMedia(meta, body)                       body: a Buffer or an array of Buffers.  meta: {id, room, uploader, uploaderName, kind, mime, ext}
  *   listMedia({room} | {uploader}) -> [meta]   only items younger than the TTL
  *   openMedia(meta, rangeHeader) -> {status, headers, body}   body is a Buffer or a Readable
  *   saveRide({id, code, name, startedAt, endedAt, summary, userIds, memberStats}) -> void   memberStats: {userId: {name, endedAt, dist, topKmh, durationMs, avgKmh}}
@@ -65,10 +65,12 @@ function localStore({ dataDir, uploadDir }) {
     },
     async acceptFriendship(id) { const f = db.friendships.find((x) => x.id === id); if (f) { f.status = "accepted"; save(); } },
     async deleteFriendship(id) { db.friendships = db.friendships.filter((x) => x.id !== id); save(); },
-    async putMedia(meta, buffer) {
-      const row = { ...meta, size: buffer.length, createdAt: Date.now() };
+    async putMedia(meta, body) {
+      const parts = Array.isArray(body) ? body : [body];
+      const row = { ...meta, size: parts.reduce((n, b) => n + b.length, 0), createdAt: Date.now() };
       fs.mkdirSync(path.join(uploadDir, meta.room), { recursive: true });
-      await fs.promises.writeFile(mediaPath(row), buffer);
+      const fh = await fs.promises.open(mediaPath(row), "w");
+      try { for (const b of parts) await fh.write(b); } finally { await fh.close(); }
       db.media.push(row); save(); return row;
     },
     async getMedia(room, id) { return db.media.find((m) => m.room === room && m.id === id && alive(m)) || null; },
@@ -94,7 +96,8 @@ function localStore({ dataDir, uploadDir }) {
     async setLook(userId, look) { const u = db.users.find((x) => x.id === userId); if (u) { u.look = look; save(); } },
     async saveRide(r) { db.rides.push({ ...r, createdAt: Date.now() }); save(); },
     async listRides(userId) {
-      return db.rides.filter((r) => r.userIds.includes(userId)).sort((a, b) => b.endedAt - a.endedAt).slice(0, 100);
+      return db.rides.filter((r) => r.userIds.includes(userId)).sort((a, b) => b.endedAt - a.endedAt).slice(0, 100)
+        .map((r) => ({ ...r, stat: (r.memberStats && r.memberStats[userId]) || null }));
     },
     async getRide(id, userId) { return db.rides.find((r) => r.id === id && r.userIds.includes(userId)) || null; },
     async sweepMedia() {
@@ -157,14 +160,16 @@ function supabaseStore({ url, key, bucket = "ride-media" }) {
     },
     async acceptFriendship(id) { await rest("PATCH", "friendships", `id=eq.${enc(id)}`, { status: "accepted" }); },
     async deleteFriendship(id) { await rest("DELETE", "friendships", `id=eq.${enc(id)}`); },
-    async putMedia(meta, buffer) {
+    async putMedia(meta, bodyIn) {
+      const parts = Array.isArray(bodyIn) ? bodyIn : [bodyIn];
+      const size = parts.reduce((n, b) => n + b.length, 0);
       const res = await fetch(`${base}/storage/v1/object/${bucket}/${objPath(meta).split("/").map(enc).join("/")}`, {
-        method: "POST", headers: { ...auth, "Content-Type": meta.mime, "x-upsert": "false" }, body: buffer,
+        method: "POST", headers: { ...auth, "Content-Type": meta.mime, "x-upsert": "false" }, body: new Blob(parts), // a Blob avoids a second full copy in memory
       });
       if (!res.ok) throw new Error(`Supabase storage upload: ${res.status} ${(await res.text()).slice(0, 200)}`);
       const r = await rest("POST", "media", "", {
         id: meta.id, room: meta.room, uploader: meta.uploader || null, uploader_name: meta.uploaderName,
-        kind: meta.kind, mime: meta.mime, ext: meta.ext, size: buffer.length,
+        kind: meta.kind, mime: meta.mime, ext: meta.ext, size,
       }, "return=representation");
       return media(r[0]);
     },
@@ -195,10 +200,11 @@ function supabaseStore({ url, key, bucket = "ride-media" }) {
     },
     async setLook(userId, look) { await rest("PATCH", "users", `id=eq.${enc(userId)}`, { look }); },
     async listRides(userId) {
-      const mem = await rest("GET", "ride_members", `user_id=eq.${enc(userId)}&select=ride_id&order=created_at.desc&limit=100`);
+      const mem = await rest("GET", "ride_members", `user_id=eq.${enc(userId)}&select=ride_id,stat&order=created_at.desc&limit=100`);
       if (!mem.length) return [];
+      const stats = new Map(mem.map((x) => [x.ride_id, x.stat || null]));
       const rows = await rest("GET", "rides", `id=in.(${mem.map((x) => enc(x.ride_id)).join(",")})&select=*`);
-      return rows.map(ride).sort((a, b) => b.endedAt - a.endedAt);
+      return rows.map((r) => ({ ...ride(r), stat: stats.get(r.id) || null })).sort((a, b) => b.endedAt - a.endedAt);
     },
     async getRide(id, userId) {
       const mem = await rest("GET", "ride_members", `ride_id=eq.${enc(id)}&user_id=eq.${enc(userId)}&select=ride_id&limit=1`);

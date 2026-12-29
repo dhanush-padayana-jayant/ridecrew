@@ -17,10 +17,25 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, "uploads");
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
 const store = createStore({ dataDir: DATA_DIR, uploadDir: UPLOAD_DIR });
+/** Login tokens must stay valid across restarts (Render sleeps and restarts often), so the signing key is stable:
+ *  SESSION_SECRET if set, else derived from the Supabase service key, else saved next to the data, else random. */
+function loadSessionSecret() {
+  if (process.env.SESSION_SECRET) return { key: process.env.SESSION_SECRET, from: "env" };
+  if (process.env.SUPABASE_SERVICE_KEY) return { key: crypto.createHmac("sha256", process.env.SUPABASE_SERVICE_KEY).update("ridecrew-session-v1").digest("hex"), from: "supabase" };
+  const f = path.join(DATA_DIR, "session-secret");
+  try { const k = fs.readFileSync(f, "utf8").trim(); if (k.length >= 32) return { key: k, from: "file" }; } catch { /* first run */ }
+  const key = crypto.randomBytes(32).toString("hex");
+  try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(f, key, { mode: 0o600 }); return { key, from: "file" }; } catch { return { key, from: "random" }; }
+}
+const SESSION = loadSessionSecret(), SESSION_SECRET = SESSION.key;
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+/** A ride only counts (profile, unlocks, history) for a rider who covered at least this far. */
+const MIN_RIDE_M = (process.env.MIN_RIDE_KM !== undefined && process.env.MIN_RIDE_KM !== "" ? Number(process.env.MIN_RIDE_KM) : 15) * 1000;
+const MB = 1024 * 1024;
 const LIMITS = {
-  rooms: 300, members: 12, mediaPerRoom: 60, uploadBytes: 40 * 1024 * 1024,
+  rooms: 300, members: 12, mediaPerRoom: Number(process.env.MAX_MEDIA_PER_ROOM) || 400,
+  uploadBytes: (Number(process.env.MAX_UPLOAD_MB) || 150) * MB, concurrentUploads: 3,
   wsPayload: 64 * 1024, msgsPerSec: 25, roomIdleMs: 12 * 3600 * 1000,
   offlineKeepMs: 3 * 3600 * 1000,
 };
@@ -66,17 +81,18 @@ function distM(a, b) {
   return 2 * R * Math.asin(Math.sqrt(x));
 }
 /** Folds one GPS fix into a rider's running stats. Ignores poor fixes, GPS jitter and impossible jumps. */
+const MOVING_MS = 2.5; // m/s (9 km/h): slower readings are treated as standing still
 function trackPos(m, p) {
   if (p.acc != null && p.acc > 100) return;
   const t = m.stat || (m.stat = { dist: 0, first: p.ts, last: p.ts, moving: 0, top: 0, trail: [], lastPt: null, lastTrail: null });
-  if (typeof p.speed === "number") t.top = Math.max(t.top, Math.min(p.speed, 70));
+  if (typeof p.speed === "number" && p.speed >= MOVING_MS) t.top = Math.max(t.top, Math.min(p.speed, 70)); // a parked phone still reports ~0.3 m/s
   if (!t.lastPt) { t.lastPt = p; t.lastTrail = p; t.trail.push([p.lat, p.lng]); t.first = p.ts; t.last = p.ts; return; }
   const d = distM(t.lastPt, p), dt = (p.ts - t.lastPt.ts) / 1000;
   if (d < 5 || dt <= 0) return;                 // standing still: keep the old anchor so slow creep still adds up
   if (d / dt > 70) return;                      // faster than 250 km/h: a GPS glitch
   t.dist += d; t.last = p.ts; t.lastPt = p;
   if (d / dt > 1) t.moving += dt;
-  if (typeof p.speed !== "number") t.top = Math.max(t.top, Math.min(d / dt, 70));
+  if (typeof p.speed !== "number" && d / dt >= MOVING_MS) t.top = Math.max(t.top, Math.min(d / dt, 70));
   if (distM(t.lastTrail, p) >= 25) {
     t.trail.push([p.lat, p.lng]); t.lastTrail = p;
     if (t.trail.length > 3000) t.trail = t.trail.filter((_, i) => i % 2 === 0);
@@ -88,7 +104,7 @@ function riderSummary(m) {
   if (!t) return { uid: m.uid || null, name: m.name, color: m.color, dist: 0, durationMs: 0, movingMs: 0, topKmh: 0, avgKmh: 0, trail: [] };
   return {
     uid: m.uid || null, name: m.name, color: m.color, dist: Math.round(t.dist), durationMs: t.last - t.first, movingMs: Math.round(t.moving * 1000),
-    topKmh: Math.round(t.top * 3.6), avgKmh: t.moving > 0 ? Math.round((t.dist / t.moving) * 3.6) : 0,
+    topKmh: t.dist >= 100 ? Math.round(t.top * 3.6) : 0, avgKmh: t.moving > 0 ? Math.round((t.dist / t.moving) * 3.6) : 0,
     trail: thin(t.trail, 160).map(([a, b]) => [Math.round(a * 1e5) / 1e5, Math.round(b * 1e5) / 1e5]),
   };
 }
@@ -110,15 +126,21 @@ function buildSummary(room) {
 }
 
 // ---------- ride history (kept for logged-in riders who were in the ride) ----------
+const qualifies = (st) => !!st && st.dist >= MIN_RIDE_M;
 function saveRideHistory(room) {
   if (!room.uids.size || !room.summary) return;
-  const s = room.summary, zero = { dist: 0, topKmh: 0, durationMs: 0, avgKmh: 0 }, memberStats = {};
-  for (const u of room.uids) memberStats[u] = { name: s.name, endedAt: s.endedAt, ...(room.statsByUid && room.statsByUid[u] || zero) };
-  store.saveRide({ id: crypto.randomUUID(), code: room.code, name: s.name, startedAt: s.startedAt, endedAt: s.endedAt, summary: s, userIds: [...room.uids], memberStats })
+  const s = room.summary, memberStats = {};
+  for (const u of room.uids) {
+    const st = room.statsByUid && room.statsByUid[u];
+    if (qualifies(st)) memberStats[u] = { name: s.name, endedAt: s.endedAt, ...st };
+  }
+  const userIds = Object.keys(memberStats);
+  if (!userIds.length) return;
+  store.saveRide({ id: crypto.randomUUID(), code: room.code, name: s.name, startedAt: s.startedAt, endedAt: s.endedAt, summary: s, userIds, memberStats })
     .catch((e) => console.error("could not save ride history:", e.message));
 }
-function profileFrom(stats) {
-  const rides = stats.length;
+function profileFrom(all) {
+  const stats = all.filter(qualifies), rides = stats.length;
   let best = null, fastest = null;
   for (const x of stats) {
     if (x.dist > 0 && (!best || x.dist > best.distM)) best = { name: x.name, distM: x.dist, endedAt: x.endedAt };
@@ -137,7 +159,7 @@ const rideListItem = (r) => ({
 // ---------- accounts ----------
 const b64 = (b) => Buffer.from(b).toString("base64url");
 function signToken(uid) {
-  const body = b64(JSON.stringify({ u: uid, e: Date.now() + 30 * 24 * 3600 * 1000 }));
+  const body = b64(JSON.stringify({ u: uid, i: Date.now(), e: Date.now() + SESSION_MS }));
   return body + "." + crypto.createHmac("sha256", SESSION_SECRET).update(body).digest("base64url");
 }
 function verifyToken(tok) {
@@ -484,27 +506,34 @@ async function handleUpload(req, res, room) {
   const info = MEDIA_TYPES[ctype];
   if (!info) return json(res, 415, { error: "Only JPG, PNG, WebP, GIF, HEIC, MP4, WebM or MOV files" });
   const declared = Number(req.headers["content-length"] || 0);
-  if (declared > LIMITS.uploadBytes) return json(res, 413, { error: "File too large (max 40 MB)" });
+  const tooLarge = `File too large (max ${Math.round(LIMITS.uploadBytes / MB)} MB)`;
+  if (declared > LIMITS.uploadBytes) return json(res, 413, { error: tooLarge });
   const existing = await store.listMedia({ room: room.code });
   if (existing.length >= LIMITS.mediaPerRoom) return json(res, 409, { error: "Room media limit reached" });
-
+  if (uploadsBusy >= LIMITS.concurrentUploads) return json(res, 503, { error: "Server is busy with other uploads. Try again in a minute." });
+  uploadsBusy++;
+  try { return await receiveUpload(req, res, room, member, ctype, info, tooLarge); } finally { uploadsBusy--; }
+}
+let uploadsBusy = 0;
+async function receiveUpload(req, res, room, member, ctype, info, tooLarge) {
   const parts = []; let size = 0; let tooBig = false;
   await new Promise((resolve) => {
     req.on("data", (c) => { size += c.length; if (size > LIMITS.uploadBytes) { tooBig = true; req.destroy(); resolve(); } else parts.push(c); });
     req.on("end", resolve); req.on("error", resolve); req.on("close", resolve);
   });
-  if (tooBig) return json(res, 413, { error: "File too large (max 40 MB)" });
+  if (tooBig) return json(res, 413, { error: tooLarge });
   if (size === 0) return json(res, 400, { error: "Empty upload" });
   const uploader = verifyToken(bearer(req)) || member.uid || null;
   const id = crypto.randomBytes(8).toString("hex");
   try {
-    const row = await store.putMedia({ id, room: room.code, uploader, uploaderName: member.name, kind: info[1], mime: ctype, ext: info[0] }, Buffer.concat(parts));
+    const row = await store.putMedia({ id, room: room.code, uploader, uploaderName: member.name, kind: info[1], mime: ctype, ext: info[0] }, parts);
     const item = mediaItem({ ...row, byPid: member.pid }, room.code);
     room.lastActive = Date.now(); room.mediaCount++;
     broadcast(room, { t: "media", item });
     json(res, 201, item);
   } catch (e) {
     console.error("upload failed:", e.message);
+    if (/storage upload: 413|Payload too large|exceeded the maximum allowed size/i.test(e.message)) return json(res, 413, { error: "The storage service refused this file as too large. Supabase's free plan allows up to 50 MB per file." });
     json(res, 500, { error: "Could not save file" });
   }
 }
@@ -549,7 +578,7 @@ async function handleAccountApi(req, res, p) {
   }
   const me = await authedUser(req);
   if (!me) return json(res, 401, { error: "Please log in." });
-  if (req.method === "GET" && p === "/api/me") return json(res, 200, { user: publicUser(me) });
+  if (req.method === "GET" && p === "/api/me") return json(res, 200, { user: publicUser(me), token: signToken(me.id) }); // every open renews the 30 days
 
   if (req.method === "GET" && p === "/api/friends") {
     const rows = await store.listFriendships(me.id);
@@ -596,7 +625,7 @@ async function handleAccountApi(req, res, p) {
   }
   if (req.method === "GET" && p === "/api/profile") {
     const prof = profileFrom(await store.listRideStats(me.id));
-    return json(res, 200, { user: publicUser(me), ...prof, look: ITEMS.withDefaults(me.look), unlockedCount: Math.min(prof.rides, ITEMS.UNLOCKS.length) });
+    return json(res, 200, { user: publicUser(me), minKm: MIN_RIDE_M / 1000, ...prof, look: ITEMS.withDefaults(me.look), unlockedCount: Math.min(prof.rides, ITEMS.UNLOCKS.length) });
   }
   if (req.method === "POST" && p === "/api/profile/look") {
     const body = await readJson(req);
@@ -607,8 +636,8 @@ async function handleAccountApi(req, res, p) {
     return json(res, 200, { look: v.look });
   }
   if (req.method === "GET" && p === "/api/rides") {
-    const rides = await store.listRides(me.id);
-    return json(res, 200, { rides: rides.map(rideListItem) });
+    const rides = (await store.listRides(me.id)).filter((r) => qualifies(r.stat));
+    return json(res, 200, { rides: rides.map(rideListItem), minKm: MIN_RIDE_M / 1000 });
   }
   const rm = /^\/api\/rides\/([0-9a-f-]{36})$/.exec(p);
   if (req.method === "GET" && rm) {
@@ -630,7 +659,7 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Content-Security-Policy",
     "default-src 'self'; script-src 'self' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com; " +
-    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://unpkg.com; media-src 'self' blob:; " +
+    "img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://unpkg.com; media-src 'self' blob:; " +
     "connect-src 'self' ws: wss: https://nominatim.openstreetmap.org https://router.project-osrm.org; manifest-src 'self'; frame-ancestors 'none'");
   try {
     if (p === "/health") return json(res, 200, { status: "ok", rooms: rooms.size, storage: store.kind });
@@ -679,7 +708,7 @@ server.on("upgrade", (req, socket) => {
 });
 
 if (require.main === module) {
-  if (!process.env.SESSION_SECRET) console.warn("SESSION_SECRET is not set: logins will be invalidated whenever the server restarts.");
+  if (SESSION.from === "random") console.warn("Could not persist a session key: logins will be invalidated whenever the server restarts. Set SESSION_SECRET.");
   console.log(`Storage: ${store.kind}`);
   sweep();
   server.listen(PORT, () => console.log(`RideCrew running on http://localhost:${PORT}`));

@@ -10,8 +10,8 @@ A live app for riding groups. Create a ride, share the code, and everyone sees e
 - **Photos and videos** shared into the ride's gallery
 - **Group voice call**: tap join and everyone in the call hears each other (WebRTC)
 - **Ride cards**: tap 🏁 to finish the ride and every rider gets a shareable 1080x1920 image of their own ride (route, distance, time, top and average speed), plus one for the whole group with a leaderboard. Download or share them
-- **Ride history**: when a ride is finished, it is saved for every rider who was logged in. **My rides** on the home screen lists each one (name, date, who rode, distance); tap one to reopen its group and per-rider route cards. Photos and videos are not part of history, they are deleted after 24 hours. Guests (not logged in) have no history. With Supabase it is kept permanently; on the free Render disk it is lost on restart
-- **Profile and character** (logged-in riders): 👤 Profile shows rides finished, best ride (longest distance) and fastest top speed, plus a rider you can customise: bike, paint, helmet, jacket and number plate (with your own plate text). Each slot starts with 5 items; every ride you finish unlocks one more item (16 in total, in a fixed order). Stats come from GPS fixes and only count rides finished with 🏁 while logged in
+- **Ride history**: when a ride is finished, it is saved for every logged-in rider who rode at least 15 km. **My rides** on the home screen lists each one (name, date, who rode, distance); tap one to reopen its group and per-rider route cards. Photos and videos are not part of history, they are deleted after 24 hours. Guests (not logged in) have no history. With Supabase it is kept permanently; on the free Render disk it is lost on restart
+- **Profile and character** (logged-in riders): 👤 Profile shows rides finished, best ride (longest distance) and fastest top speed, plus a rider you can customise: bike, paint, helmet, jacket and number plate (with your own plate text). Each slot starts with 5 items; every ride you finish unlocks one more item (16 in total, in a fixed order). Stats come from GPS fixes and only count rides finished with 🏁 while logged in **and ridden for at least 15 km** (joining or a short spin does not count; change it with `MIN_RIDE_KM`). A rider who stood still gets no top speed
 - **Accounts and friends** (optional): sign up with a username, add friends, and invite them to a ride with one tap
 - **Download** any shared photo or video; uploads are **deleted automatically 24 hours** after they were shared
 - Installable on a phone home screen (PWA); no accounts, no app store
@@ -58,7 +58,7 @@ A Dockerfile is included for other hosts. It has not been built or run by the au
 - Ride cards draw your recorded GPS track on a plain grid, not on real map tiles. Distance and speeds come from phone GPS fixes (poor-accuracy points and impossible jumps are ignored), so they are estimates. Positions are only recorded while the app is open in the foreground.
 
 - **The Supabase connection was tested only against a stand-in fake of its API**, not the real service, so expect to fix small things on first use.
-- Accounts are username and password only (no email), so a forgotten password cannot be recovered. Passwords are hashed with scrypt; sessions last 30 days. This is a small hobby-grade login, not a hardened identity system.
+- Accounts are username and password only (no email), so a forgotten password cannot be recovered. Passwords are hashed with scrypt; sessions last 30 days and renew every time you open the app, and a slow or sleeping server does not log you out. This is a small hobby-grade login, not a hardened identity system.
 - Anyone with a photo's link can open it until it expires; links are long random strings and are only shown inside the ride.
 
 - **Not tested on real phones yet.** Server logic is covered by automated tests, and a two-browser end-to-end test (with a stand-in map library) checks riders, destination, song, photo upload and the voice connection. Real GPS, map tiles and microphones were not exercised.
@@ -76,3 +76,13 @@ Never handle your phone while riding. Mount it, use earphones for the call, and 
 ## Tests
 
 `test/server.test.js` and `test/supabase.test.js` (node:test), and `e2e/e2e.py` and `e2e/e2e_accounts.py` (Playwright, Python).
+
+## Settings (environment variables)
+| Variable | Default | What it does |
+|---|---|---|
+| `MAX_UPLOAD_MB` | 150 | Largest single photo or video. Supabase's free plan itself caps a file at 50 MB; raise that in Supabase (Storage settings) or upgrade for bigger files. |
+| `MAX_MEDIA_PER_ROOM` | 400 | Files per ride room (all are removed after 24 h). |
+| `MIN_RIDE_KM` | 15 | Distance a rider must cover for the ride to count. |
+| `SESSION_SECRET` | automatic | Signs logins. If unset it is derived from the Supabase key or stored next to the data, so restarts do not log people out. |
+
+The map is a light map by day and a dark one at night, chosen from the sun's position where you are.
