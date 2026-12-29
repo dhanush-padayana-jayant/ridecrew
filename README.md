@@ -83,6 +83,14 @@ Never handle your phone while riding. Mount it, use earphones for the call, and 
 | `MAX_UPLOAD_MB` | 150 | Largest single photo or video. Supabase's free plan itself caps a file at 50 MB; raise that in Supabase (Storage settings) or upgrade for bigger files. |
 | `MAX_MEDIA_PER_ROOM` | 400 | Files per ride room (all are removed after 24 h). |
 | `MIN_RIDE_KM` | 15 | Distance a rider must cover for the ride to count. |
+| `SPOTIFY_CLIENT_ID` | none | Turns on **Connect Spotify**: what a rider is playing shows under their name. See below. |
 | `SESSION_SECRET` | automatic | Signs logins. If unset it is derived from the Supabase key or stored next to the data, so restarts do not log people out. |
 
 The map is a light map by day and a dark one at night, chosen from the sun's position where you are.
+
+## Spotify "now playing" (optional)
+Riders who connect Spotify have their current track shown under their name for everyone in the ride. It only reads "currently playing"; it never controls playback and the music itself is not shared.
+1. At developer.spotify.com/dashboard create an app (needs a Premium account). Add the redirect URI `https://YOUR-APP.onrender.com/` (exactly, with the trailing slash) and tick **Web API**.
+2. Under the app's **User Management**, add the name and Spotify email of each friend who will connect. Spotify's Development Mode allows only a handful of users (about five at the time of writing).
+3. Set `SPOTIFY_CLIENT_ID` in Render to the app's Client ID (the Client ID is public; there is no secret in this app).
+4. Riders tap **Connect Spotify** in the ride. It updates about every 8 seconds while the app is open on screen; a phone pauses web pages in the background, so it can lag when the screen is off.
